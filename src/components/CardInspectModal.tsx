@@ -1,0 +1,519 @@
+import { useRef, useState } from 'react';
+import {
+  Camera,
+  Image as ImageIcon,
+  Loader2,
+  RefreshCw,
+  Save,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { api } from '../api';
+import type {
+  Album,
+  CardCondition,
+  CardEntry,
+  CardVariant,
+  Currency,
+} from '../types';
+import {
+  CONDITION_LABELS,
+  formatMoney,
+  formatRelativeDate,
+  getCardUnitPrice,
+  LANGUAGE_LABELS,
+  VARIANT_LABELS,
+} from '../utils/format';
+
+interface CardInspectModalProps {
+  card: CardEntry;
+  albums: Album[];
+  currency: Currency;
+  onClose: () => void;
+  onUpdated: (card: CardEntry) => void;
+  onDeleted: (cardId: string) => void;
+}
+
+export function CardInspectModal({
+  card,
+  albums,
+  currency,
+  onClose,
+  onUpdated,
+  onDeleted,
+}: CardInspectModalProps) {
+  const photoInputRef = useRef<HTMLInputElement>(null);
+
+  const [showOfficial, setShowOfficial] = useState(!card.photoUrl);
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0, gx: 50, gy: 50, active: false });
+
+  const [albumId, setAlbumId] = useState(card.albumId);
+  const [variant, setVariant] = useState<CardVariant>(card.variant);
+  const [condition, setCondition] = useState<CardCondition>(card.condition);
+  const [quantity, setQuantity] = useState(card.quantity);
+  const [purchasePrice, setPurchasePrice] = useState(
+    card.purchasePrice !== null && card.purchasePrice !== undefined ? String(card.purchasePrice) : ''
+  );
+  const [notes, setNotes] = useState(card.notes || '');
+
+  const [refreshing, setRefreshing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [feedback, setFeedback] = useState('');
+
+  const activeImage = showOfficial
+    ? card.officialImage || card.photoUrl
+    : card.photoUrl || card.officialImage;
+
+  const unitPrice = getCardUnitPrice(card, currency);
+  const totalValue = (unitPrice || 0) * quantity;
+  const parsedPurchase = purchasePrice.trim() !== '' ? Number(purchasePrice) : null;
+  const profit =
+    parsedPurchase !== null && !Number.isNaN(parsedPurchase) && unitPrice !== null
+      ? totalValue - parsedPurchase * quantity
+      : null;
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width;
+    const y = (e.clientY - rect.top) / rect.height;
+    setTilt({
+      rx: (0.5 - y) * 20,
+      ry: (x - 0.5) * 20,
+      gx: x * 100,
+      gy: y * 100,
+      active: true,
+    });
+  };
+
+  const handleResetTilt = () => {
+    setTilt({ rx: 0, ry: 0, gx: 50, gy: 50, active: false });
+  };
+
+  const handleRefreshPrice = async () => {
+    if (!card.tcgdexId) return;
+    setRefreshing(true);
+    setFeedback('');
+    try {
+      const updated = await api.refreshCardPrice(card.id);
+      onUpdated(updated);
+      setFeedback('Prezzo aggiornato da TCGdex / Cardmarket');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Errore aggiornamento prezzo');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleReplacePhoto = async (file: File) => {
+    setUploadingPhoto(true);
+    setFeedback('');
+    try {
+      const fd = new FormData();
+      fd.append('photo', file);
+      const updated = await api.updateCard(card.id, fd);
+      onUpdated(updated);
+      setShowOfficial(false);
+      setFeedback('Foto reale aggiornata nell’album!');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Errore caricamento foto');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleSaveChanges = async () => {
+    setSaving(true);
+    setFeedback('');
+    try {
+      const updated = await api.updateCard(card.id, {
+        albumId,
+        variant,
+        condition,
+        quantity,
+        purchasePrice: purchasePrice.trim() === '' ? null : Number(purchasePrice),
+        notes,
+      });
+      onUpdated(updated);
+      setFeedback('Modifiche salvate');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Errore salvataggio');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!window.confirm(`Rimuovere "${card.name}" dal raccoglitore?`)) return;
+    try {
+      await api.deleteCard(card.id);
+      onDeleted(card.id);
+      onClose();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Errore durante l’eliminazione');
+    }
+  };
+
+  const cm = card.pricing?.cardmarket;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+      style={{ background: 'var(--modal-backdrop)', backdropFilter: 'blur(10px)' }}
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="binder-sheet w-full max-w-4xl rounded-3xl overflow-hidden my-auto max-h-[92vh] flex flex-col"
+      >
+        {/* Top Quiet Header */}
+        <div
+          className="px-5 sm:px-6 py-4 flex items-center justify-between border-b shrink-0"
+          style={{ borderColor: 'var(--divider)' }}
+        >
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+              <span className="font-semibold">{card.setName}</span>
+              {card.localId && (
+                <span className="font-mono">
+                  #{card.localId}
+                  {card.setTotal ? `/${card.setTotal}` : ''}
+                </span>
+              )}
+              <span>· {LANGUAGE_LABELS[card.language] || card.language.toUpperCase()}</span>
+              {card.rarity && <span>· {card.rarity}</span>}
+            </div>
+            <h2 className="font-display text-xl font-extrabold truncate">{card.name}</h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Chiudi scheda"
+            className="soft-pill soft-pill-interactive w-9 h-9 rounded-full flex items-center justify-center shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Showroom Body */}
+        <div className="overflow-y-auto p-5 sm:p-6">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-7 items-start">
+            {/* LEFT: 3D Tactile Card Inspection */}
+            <div className="md:col-span-5 flex flex-col items-center space-y-4">
+              <div className="tilt-stage w-full max-w-[270px]">
+                <div
+                  onMouseMove={handleMouseMove}
+                  onMouseLeave={handleResetTilt}
+                  className="tilt-card aspect-[5/7] w-full rounded-2xl overflow-hidden relative bg-slate-900/10 dark:bg-black/40 cursor-grab"
+                  style={{
+                    transform: `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) scale(${tilt.active ? 1.03 : 1})`,
+                  }}
+                >
+                  {activeImage ? (
+                    <img
+                      src={activeImage}
+                      alt={card.name}
+                      className="w-full h-full object-cover select-none pointer-events-none"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center p-6 text-center font-display font-bold">
+                      {card.name}
+                    </div>
+                  )}
+
+                  {/* Dynamic Foil Light Glare */}
+                  <div
+                    className="tilt-glare"
+                    style={{
+                      opacity: tilt.active ? 0.85 : 0,
+                      background: `radial-gradient(circle at ${tilt.gx}% ${tilt.gy}%, rgba(255,255,255,0.85) 0%, rgba(195,228,255,0.32) 32%, transparent 68%)`,
+                    }}
+                  />
+
+                  {uploadingPhoto && (
+                    <div className="absolute inset-0 bg-black/50 flex items-center justify-center text-white">
+                      <Loader2 className="w-7 h-7 animate-spin" />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                Muovi il cursore sulla carta per inclinarla in 3D
+              </p>
+
+              {/* Toggle Your Real Photo vs Official Scan + Upload/Replace Photo */}
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {card.photoUrl && card.officialImage && (
+                  <div className="soft-pill p-1 rounded-full inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowOfficial(false)}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1 ${
+                        !showOfficial ? 'soft-btn-primary' : ''
+                      }`}
+                      style={showOfficial ? { color: 'var(--text-muted)' } : undefined}
+                    >
+                      <Camera className="w-3 h-3" />
+                      <span>La Tua Foto</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowOfficial(true)}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1 ${
+                        showOfficial ? 'soft-btn-primary' : ''
+                      }`}
+                      style={!showOfficial ? { color: 'var(--text-muted)' } : undefined}
+                    >
+                      <ImageIcon className="w-3 h-3" />
+                      <span>Scansione</span>
+                    </button>
+                  </div>
+                )}
+
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleReplacePhoto(f);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  className="soft-pill soft-pill-interactive px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Camera className="w-3.5 h-3.5 text-rose-500" />
+                  <span>{card.photoUrl ? 'Sostituisci Foto' : 'Carica la Tua Foto'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* RIGHT: Market Pricing & Editable Collection Metadata */}
+            <div className="md:col-span-7 space-y-4">
+              {/* Calm Valuation Card */}
+              <div className="pocket-recess rounded-2xl p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                      Quotazione Stimata ({VARIANT_LABELS[variant]})
+                    </div>
+                    <div
+                      className="font-display text-3xl font-extrabold tabular-nums mt-0.5"
+                      style={{ color: 'var(--accent-blue-from)' }}
+                    >
+                      {formatMoney(unitPrice, currency)}
+                    </div>
+                    <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-subtle)' }}>
+                      Aggiornato: {formatRelativeDate(card.priceUpdatedAt)}
+                      {quantity > 1 && ` · Totale ×${quantity}: ${formatMoney(totalValue, currency)}`}
+                    </div>
+                  </div>
+
+                  {card.tcgdexId && (
+                    <button
+                      type="button"
+                      onClick={handleRefreshPrice}
+                      disabled={refreshing}
+                      className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                      <span>Aggiorna</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Cardmarket Granular Breakdown */}
+                {cm && (
+                  <div
+                    className="grid grid-cols-4 gap-2 pt-3 border-t text-center"
+                    style={{ borderColor: 'var(--divider)' }}
+                  >
+                    <div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                        Trend CM
+                      </div>
+                      <div className="text-xs font-bold tabular-nums mt-0.5">
+                        {formatMoney(cm.trend ?? cm.trendHolo, 'EUR')}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                        Minimo
+                      </div>
+                      <div className="text-xs font-bold tabular-nums mt-0.5">
+                        {formatMoney(cm.low ?? cm.lowHolo, 'EUR')}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                        Media 7g
+                      </div>
+                      <div className="text-xs font-bold tabular-nums mt-0.5">
+                        {formatMoney(cm.avg7, 'EUR')}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                        Media 30g
+                      </div>
+                      <div className="text-xs font-bold tabular-nums mt-0.5">
+                        {formatMoney(cm.avg30, 'EUR')}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {profit !== null && (
+                  <div
+                    className="pt-2.5 border-t flex items-center justify-between text-xs"
+                    style={{ borderColor: 'var(--divider)' }}
+                  >
+                    <span style={{ color: 'var(--text-muted)' }}>Bilancio rispetto al prezzo d’acquisto</span>
+                    <span
+                      className={`font-bold tabular-nums ${
+                        profit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'
+                      }`}
+                    >
+                      {profit >= 0 ? '+' : ''}
+                      {formatMoney(profit, currency)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Editable Properties */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
+                    Raccoglitore
+                  </label>
+                  <select
+                    value={albumId}
+                    onChange={(e) => setAlbumId(e.target.value)}
+                    className="soft-input w-full px-3 py-2 rounded-xl text-xs sm:text-sm"
+                  >
+                    {albums.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
+                    Variante
+                  </label>
+                  <select
+                    value={variant}
+                    onChange={(e) => setVariant(e.target.value as CardVariant)}
+                    className="soft-input w-full px-3 py-2 rounded-xl text-xs sm:text-sm"
+                  >
+                    {(Object.keys(VARIANT_LABELS) as CardVariant[]).map((v) => (
+                      <option key={v} value={v}>
+                        {VARIANT_LABELS[v]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
+                    Condizione
+                  </label>
+                  <select
+                    value={condition}
+                    onChange={(e) => setCondition(e.target.value as CardCondition)}
+                    className="soft-input w-full px-3 py-2 rounded-xl text-xs sm:text-sm"
+                  >
+                    {(Object.keys(CONDITION_LABELS) as CardCondition[]).map((c) => (
+                      <option key={c} value={c}>
+                        {CONDITION_LABELS[c]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
+                      Quantità
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={quantity}
+                      onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
+                      className="soft-input w-full px-3 py-2 rounded-xl text-xs sm:text-sm font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
+                      Pagata ({currency})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      value={purchasePrice}
+                      onChange={(e) => setPurchasePrice(e.target.value)}
+                      placeholder="Opz."
+                      className="soft-input w-full px-3 py-2 rounded-xl text-xs sm:text-sm font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
+                  Note
+                </label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Aggiungi dettagli sulla carta..."
+                  className="soft-input w-full px-3 py-2 rounded-xl text-xs sm:text-sm"
+                />
+              </div>
+
+              {feedback && (
+                <div className="text-xs font-semibold" style={{ color: 'var(--accent-blue-from)' }}>
+                  {feedback}
+                </div>
+              )}
+
+              {/* Actions */}
+              <div className="flex items-center justify-between gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={handleDelete}
+                  className="soft-pill soft-pill-interactive px-3.5 py-2 rounded-full text-xs font-semibold text-rose-500 inline-flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Elimina</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSaveChanges}
+                  disabled={saving}
+                  className="soft-btn-primary px-5 py-2 rounded-full text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <span>Salva Modifiche</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

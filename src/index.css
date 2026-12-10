@@ -1,0 +1,263 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Light Mode — Pearl Collector Tabletop (Pokémon TCG Pocket inspired) */
+  --bg-top: #f7faff;
+  --bg-mid: #edf2f9;
+  --bg-end: #e9ecf6;
+  --text-main: #223042;
+  --text-muted: #66788f;
+  --text-subtle: #8b9bb0;
+
+  --surface-pill: linear-gradient(180deg, #ffffff 0%, #f3f7fc 100%);
+  --surface-pill-border: rgba(255, 255, 255, 0.92);
+  --surface-pill-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 1),
+    inset 0 -1px 2px rgba(148, 163, 184, 0.16),
+    0 6px 18px rgba(36, 58, 94, 0.08),
+    0 1.5px 3px rgba(36, 58, 94, 0.05);
+
+  --sheet-bg: linear-gradient(180deg, #fafcfe 0%, #ecf1f8 100%);
+  --sheet-border: rgba(255, 255, 255, 0.95);
+  --sheet-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 14px 36px rgba(36, 58, 94, 0.10),
+    0 2px 6px rgba(36, 58, 94, 0.05);
+
+  --pocket-bg: linear-gradient(180deg, #e1e8f3 0%, #edf2f9 100%);
+  --pocket-border: rgba(186, 200, 220, 0.6);
+  --pocket-shadow:
+    inset 0 2.5px 6px rgba(36, 58, 94, 0.13),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.9);
+
+  --accent-blue-from: #3b7ddd;
+  --accent-blue-to: #245ec0;
+  --accent-red-from: #e64d43;
+  --accent-red-to: #c82d26;
+  --divider: rgba(148, 163, 184, 0.25);
+  --modal-backdrop: rgba(24, 36, 56, 0.45);
+}
+
+html.dark {
+  /* Dark Mode — Calm Collector Velvet Tabletop (Zero neon vibecode!) */
+  --bg-top: #181d29;
+  --bg-mid: #121620;
+  --bg-end: #0e111a;
+  --text-main: #edf2f9;
+  --text-muted: #9aa7bc;
+  --text-subtle: #6e7b91;
+
+  --surface-pill: linear-gradient(180deg, #252c3d 0%, #1c2230 100%);
+  --surface-pill-border: rgba(255, 255, 255, 0.09);
+  --surface-pill-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.12),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.35),
+    0 8px 20px rgba(0, 0, 0, 0.38),
+    0 2px 4px rgba(0, 0, 0, 0.25);
+
+  --sheet-bg: linear-gradient(180deg, #1b2130 0%, #151a26 100%);
+  --sheet-border: rgba(255, 255, 255, 0.07);
+  --sheet-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 42px rgba(0, 0, 0, 0.45),
+    0 3px 8px rgba(0, 0, 0, 0.30);
+
+  --pocket-bg: linear-gradient(180deg, #0f131c 0%, #151b27 100%);
+  --pocket-border: rgba(255, 255, 255, 0.06);
+  --pocket-shadow:
+    inset 0 3px 8px rgba(0, 0, 0, 0.55),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+
+  --accent-blue-from: #4889eb;
+  --accent-blue-to: #2a66cc;
+  --accent-red-from: #eb574d;
+  --accent-red-to: #c7352d;
+  --divider: rgba(255, 255, 255, 0.08);
+  --modal-backdrop: rgba(5, 8, 14, 0.72);
+}
+
+@layer base {
+  html,
+  body {
+    min-height: 100%;
+    color: var(--text-main);
+    background:
+      radial-gradient(ellipse 90% 55% at 50% -12%, var(--bg-top) 0%, transparent 72%),
+      linear-gradient(165deg, var(--bg-mid) 0%, var(--bg-end) 100%);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Tactile Soft-3D Surfaces */
+.soft-pill {
+  background: var(--surface-pill);
+  border: 1px solid var(--surface-pill-border);
+  box-shadow: var(--surface-pill-shadow);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+}
+
+.soft-pill-interactive:hover {
+  filter: brightness(1.02);
+}
+
+.soft-pill-interactive:active {
+  transform: translateY(1px) scale(0.985);
+}
+
+.soft-btn-primary {
+  background: linear-gradient(180deg, var(--accent-blue-from) 0%, var(--accent-blue-to) 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.35),
+    0 8px 18px rgba(36, 94, 192, 0.28);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+}
+
+.soft-btn-primary:hover {
+  filter: brightness(1.04);
+}
+
+.soft-btn-primary:active {
+  transform: translateY(1px) scale(0.985);
+}
+
+.soft-btn-crimson {
+  background: linear-gradient(180deg, var(--accent-red-from) 0%, var(--accent-red-to) 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.35),
+    0 8px 18px rgba(200, 45, 38, 0.28);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+}
+
+.soft-btn-crimson:hover {
+  filter: brightness(1.04);
+}
+
+.soft-btn-crimson:active {
+  transform: translateY(1px) scale(0.985);
+}
+
+.binder-sheet {
+  background: var(--sheet-bg);
+  border: 1px solid var(--sheet-border);
+  box-shadow: var(--sheet-shadow);
+}
+
+.pocket-recess {
+  background: var(--pocket-bg);
+  border: 1px solid var(--pocket-border);
+  box-shadow: var(--pocket-shadow);
+}
+
+.soft-input {
+  background: var(--pocket-bg);
+  border: 1px solid var(--pocket-border);
+  box-shadow: var(--pocket-shadow);
+  color: var(--text-main);
+}
+
+.soft-input::placeholder {
+  color: var(--text-subtle);
+}
+
+.soft-input:focus {
+  outline: none;
+  border-color: var(--accent-blue-from);
+}
+
+/* Translucent Plastic Card Sleeve */
+.card-sleeve {
+  position: relative;
+  overflow: hidden;
+  border-radius: 11px;
+  box-shadow:
+    0 6px 14px rgba(15, 23, 42, 0.22),
+    0 1.5px 3px rgba(15, 23, 42, 0.12);
+  transition: transform 0.22s cubic-bezier(0.22, 0.61, 0.36, 1), box-shadow 0.22s ease;
+}
+
+.card-sleeve:hover {
+  transform: translateY(-4px) scale(1.025);
+  box-shadow:
+    0 14px 26px rgba(15, 23, 42, 0.28),
+    0 3px 6px rgba(15, 23, 42, 0.16);
+}
+
+.card-sleeve::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    128deg,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0.05) 30%,
+    transparent 48%,
+    rgba(255, 255, 255, 0.11) 86%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Physical Angled Album Cover (Pokémon TCG Pocket Shelf feel) */
+.physical-binder {
+  position: relative;
+  border-radius: 7px 16px 16px 7px;
+  transform: perspective(760px) rotateY(-8deg);
+  box-shadow:
+    -8px 12px 24px rgba(15, 23, 42, 0.24),
+    inset 11px 0 12px rgba(0, 0, 0, 0.22),
+    inset 1px 1.5px 1px rgba(255, 255, 255, 0.32);
+  transition: transform 0.24s cubic-bezier(0.22, 0.61, 0.36, 1), box-shadow 0.24s ease;
+}
+
+.physical-binder:hover {
+  transform: perspective(760px) rotateY(-2deg) translateY(-5px);
+  box-shadow:
+    -5px 18px 32px rgba(15, 23, 42, 0.30),
+    inset 11px 0 12px rgba(0, 0, 0, 0.22),
+    inset 1px 1.5px 1px rgba(255, 255, 255, 0.42);
+}
+
+/* Interactive 3D Showroom Tilt */
+.tilt-stage {
+  perspective: 900px;
+}
+
+.tilt-card {
+  transform-style: preserve-3d;
+  transition: transform 0.12s ease-out;
+  box-shadow:
+    0 24px 48px rgba(15, 23, 42, 0.34),
+    0 4px 12px rgba(15, 23, 42, 0.18);
+}
+
+.tilt-glare {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  mix-blend-mode: soft-light;
+  transition: opacity 0.2s ease;
+}
+
+/* Quiet scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+}

@@ -1,0 +1,35 @@
+{
+  "name": "pokebinder",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PokéBinder — Album virtuale Pokémon TCG con foto reali, riconoscimento carte e prezzi live Cardmarket/TCGplayer.",
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB -c blue,green \"node server/index.js\" \"vite --host\"",
+    "dev:server": "node server/index.js",
+    "dev:client": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "start": "NODE_ENV=production node server/index.js",
+    "preview": "vite preview --host"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "lucide-react": "^0.468.0",
+    "multer": "^2.0.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tesseract.js": "^5.1.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "concurrently": "^9.1.2",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.6"
+  }
+}

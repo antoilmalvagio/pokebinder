@@ -1,0 +1,21 @@
+{
+  "name": "PokéBinder",
+  "short_name": "PokéBinder",
+  "description": "Album virtuale Pokémon TCG con foto reali, riconoscimento carte e prezzi live Cardmarket/TCGplayer.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#EEF3FA",
+  "theme_color": "#245EC0",
+  "icons": [
+    {
+      "src": "/pokebinder-icon.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    },
+    {
+      "src": "/pokebinder-mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

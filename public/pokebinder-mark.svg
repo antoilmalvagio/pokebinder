@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E7EEF8"/>
+    </linearGradient>
+    <linearGradient id="redTop" x1="12" y1="10" x2="52" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EA4B42"/>
+      <stop offset="100%" stop-color="#C82D26"/>
+    </linearGradient>
+    <linearGradient id="goldStar" x1="25" y1="25" x2="39" y2="39" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#EAB308"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)" stroke="#CBD5E1" stroke-width="2"/>
+  <!-- Binder body -->
+  <rect x="13" y="10" width="38" height="44" rx="7" fill="#FFFFFF" stroke="#243447" stroke-width="2.5"/>
+  <!-- Red upper cover -->
+  <path d="M13 17a7 7 0 0 1 7-7h24a7 7 0 0 1 7 7v15H13V17Z" fill="url(#redTop)"/>
+  <!-- Blue clasp band -->
+  <rect x="12" y="29" width="40" height="6" rx="2" fill="#245EC0"/>
+  <!-- Central gem clasp -->
+  <circle cx="32" cy="32" r="8" fill="#FFFFFF" stroke="#243447" stroke-width="2.5"/>
+  <path d="M32 26.5l1.6 3.9 3.9 1.6-3.9 1.6L32 37.5l-1.6-3.9-3.9-1.6 3.9-1.6L32 26.5Z" fill="url(#goldStar)"/>
+</svg>
