@@ -1,4 +1,4 @@
-import { Moon, Settings, Sun } from 'lucide-react';
+import { Download, Moon, Settings, Sun } from 'lucide-react';
 import type { Currency } from '../types';
 import { formatMoney } from '../utils/format';
 
@@ -7,6 +7,8 @@ interface TopBarProps {
   cardCount: number;
   currency: Currency;
   darkMode: boolean;
+  showInstallButton: boolean;
+  onInstallApp: () => void;
   onToggleDark: () => void;
   onToggleCurrency: () => void;
   onOpenSettings: () => void;
@@ -18,6 +20,8 @@ export function TopBar({
   cardCount,
   currency,
   darkMode,
+  showInstallButton,
+  onInstallApp,
   onToggleDark,
   onToggleCurrency,
   onOpenSettings,
@@ -71,6 +75,19 @@ export function TopBar({
               {currency}
             </span>
           </button>
+
+          {showInstallButton && (
+            <button
+              type="button"
+              onClick={onInstallApp}
+              title="Installa PokéBinder come app sul telefono o PC"
+              className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5"
+              style={{ color: 'var(--accent-blue-from)' }}
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Installa App</span>
+            </button>
+          )}
 
           <button
             type="button"
