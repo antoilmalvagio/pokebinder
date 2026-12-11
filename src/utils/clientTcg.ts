@@ -41,25 +41,6 @@ export function computeClientPrices(pricing: any, variant: CardVariant = 'normal
   const cm = pricing?.cardmarket || null;
   const tcgp = pricing?.tcgplayer || null;
 
-  let eur: number | null = null;
-  if (cm) {
-    const trendHolo = cm['trend-holo'] ?? cm.trendHolo ?? null;
-    const avgHolo = cm['avg-holo'] ?? cm.avgHolo ?? null;
-    const avg7Holo = cm['avg7-holo'] ?? null;
-    const avg30Holo = cm['avg30-holo'] ?? null;
-    const lowHolo = cm['low-holo'] ?? cm.lowHolo ?? null;
-
-    // In Cardmarket's price guide schema:
-    // - `trend` / `avg` is the card's base finish (Normal for C/UC, or standard Holo for Rare Holo / ex / V)
-    // - `trend-holo` / `avg-holo` is Cardmarket's Reverse Holo column (including EX-era Stamped Gold-Name Reverse Holos!)
-    if (variant === 'reverse') {
-      eur = trendHolo || avgHolo || avg7Holo || avg30Holo || lowHolo || null;
-    }
-    if (!eur || eur <= 0) {
-      eur = cm.trend || cm.avg || cm.avg7 || cm.avg30 || cm.low || trendHolo || avgHolo || null;
-    }
-  }
-
   let usd: number | null = null;
   if (tcgp) {
     const keys =
@@ -84,6 +65,49 @@ export function computeClientPrices(pricing: any, variant: CardVariant = 'normal
           break;
         }
       }
+    }
+  }
+
+  let eur: number | null = null;
+  if (cm) {
+    const trendHolo = cm['trend-holo'] ?? cm.trendHolo ?? null;
+    const avgHolo = cm['avg-holo'] ?? cm.avgHolo ?? null;
+    const avg7Holo = cm['avg7-holo'] ?? null;
+    const avg30Holo = cm['avg30-holo'] ?? null;
+    const lowHolo = cm['low-holo'] ?? cm.lowHolo ?? null;
+    const baseEur = cm.trend || cm.avg || cm.avg7 || cm.avg30 || cm.low || null;
+
+    if (variant === 'firstEdition') {
+      // Cardmarket export lacks a dedicated 1st Edition column: use real TCGplayer 1st Ed quote when available
+      const firstEdUsd =
+        tcgp?.['1st-edition-holofoil']?.marketPrice ||
+        tcgp?.['1st-edition']?.marketPrice ||
+        tcgp?.['1st-edition-holofoil']?.midPrice ||
+        tcgp?.['1st-edition']?.midPrice ||
+        null;
+      eur = firstEdUsd ? Number((firstEdUsd * 0.92).toFixed(2)) : baseEur;
+    } else if (variant === 'reverse') {
+      // Cardmarket's `-holo` columns store Reverse Holo / EX-era Stamped Gold-Name Reverse quotes
+      eur = trendHolo || avgHolo || avg7Holo || avg30Holo || lowHolo || null;
+      if ((!eur || eur <= 0) && tcgp?.['reverse-holofoil']?.marketPrice) {
+        eur = Number((tcgp['reverse-holofoil'].marketPrice * 0.92).toFixed(2));
+      }
+    } else if (variant === 'normal') {
+      // If card has both Normal and Holo prints with distinct TCGplayer prices, scale proportionally
+      const normUsd = tcgp?.normal?.marketPrice || null;
+      const holoUsd = tcgp?.holofoil?.marketPrice || null;
+      if (baseEur && normUsd && holoUsd && holoUsd > 0 && normUsd < holoUsd * 0.85) {
+        eur = Number((baseEur * (normUsd / holoUsd)).toFixed(2));
+      } else {
+        eur = baseEur;
+      }
+    } else {
+      // Standard Holo / Ultra Rare
+      eur = baseEur;
+    }
+
+    if (!eur || eur <= 0) {
+      eur = baseEur || trendHolo || avgHolo || null;
     }
   }
 

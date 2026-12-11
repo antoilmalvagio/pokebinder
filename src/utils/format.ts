@@ -1,4 +1,5 @@
 import type { AlbumTheme, CardCondition, CardEntry, CardLanguage, CardVariant, Currency } from '../types';
+import { computeClientPrices } from './clientTcg';
 
 export function formatMoney(value: number | null | undefined, currency: Currency = 'EUR'): string {
   if (value === null || value === undefined || Number.isNaN(Number(value))) {
@@ -52,15 +53,20 @@ export function getPriceMultiplier(condition?: CardCondition, grade?: string): {
 }
 
 export function getCardBasePrice(
-  card: Pick<CardEntry, 'pricing'>,
+  card: Pick<CardEntry, 'pricing'> & { variant?: CardVariant },
   currency: Currency
 ): number | null {
   if (!card.pricing) return null;
-  return currency === 'USD' ? card.pricing.usd : card.pricing.eur;
+  // Always derive dynamically from Cardmarket/TCGplayer buckets using the card's current variant
+  const resolved =
+    card.variant && (card.pricing.cardmarket || card.pricing.tcgplayer)
+      ? computeClientPrices(card.pricing, card.variant)
+      : card.pricing;
+  return currency === 'USD' ? resolved.usd : resolved.eur;
 }
 
 export function getCardUnitPrice(
-  card: Pick<CardEntry, 'pricing'> & { condition?: CardCondition; grade?: string },
+  card: Pick<CardEntry, 'pricing'> & { variant?: CardVariant; condition?: CardCondition; grade?: string },
   currency: Currency
 ): number | null {
   const base = getCardBasePrice(card, currency);
@@ -70,7 +76,7 @@ export function getCardUnitPrice(
 }
 
 export function getCardTotalValue(
-  card: Pick<CardEntry, 'pricing' | 'quantity' | 'condition' | 'grade'>,
+  card: Pick<CardEntry, 'pricing' | 'quantity' | 'variant' | 'condition' | 'grade'>,
   currency: Currency
 ): number {
   const unit = getCardUnitPrice(card, currency);
