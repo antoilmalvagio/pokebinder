@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   Camera,
+  ExternalLink,
   Image as ImageIcon,
   Loader2,
   RefreshCw,
@@ -13,17 +14,20 @@ import type {
   Album,
   CardCondition,
   CardEntry,
+  CardLanguage,
   CardVariant,
   Currency,
 } from '../types';
 import { getContextualVariantTip } from '../utils/variantDetector';
 import { computeClientPrices } from '../utils/clientTcg';
 import {
+  buildCardmarketUrl,
   CONDITION_LABELS,
   formatMoney,
   formatRelativeDate,
   getCardBasePrice,
   getCardUnitPrice,
+  getLanguageMultiplier,
   getPriceMultiplier,
   getVariantLabel,
   GRADE_MULTIPLIERS,
@@ -54,6 +58,7 @@ export function CardInspectModal({
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, gx: 50, gy: 50, active: false });
 
   const [albumId, setAlbumId] = useState(card.albumId);
+  const [language, setLanguage] = useState<CardLanguage>(card.language || 'it');
   const [variant, setVariant] = useState<CardVariant>(card.variant);
   const [condition, setCondition] = useState<CardCondition>(card.condition);
   const [grade, setGrade] = useState<string>(card.grade || '');
@@ -72,14 +77,18 @@ export function CardInspectModal({
     ? card.officialImage || card.photoUrl
     : card.photoUrl || card.officialImage;
 
-  // Live-adjusted valuation reacts immediately as user changes Variant, Condition or Grade!
+  // Live-adjusted valuation reacts immediately as user changes Variant, Language, Condition or Grade!
   const effectivePricing =
     card.pricing?.cardmarket || card.pricing?.tcgplayer
       ? computeClientPrices(card.pricing, variant)
       : card.pricing;
   const basePrice = getCardBasePrice({ pricing: effectivePricing }, currency);
   const priceAdj = getPriceMultiplier(condition, grade);
-  const unitPrice = getCardUnitPrice({ pricing: effectivePricing, condition, grade }, currency);
+  const langAdj = getLanguageMultiplier(language);
+  const unitPrice = getCardUnitPrice(
+    { pricing: effectivePricing, variant, condition, grade, language },
+    currency
+  );
   const totalValue = (unitPrice || 0) * quantity;
   const parsedPurchase = purchasePrice.trim() !== '' ? Number(purchasePrice) : null;
   const profit =
@@ -142,6 +151,7 @@ export function CardInspectModal({
     try {
       const updated = await api.updateCard(card.id, {
         albumId,
+        language,
         variant,
         condition,
         grade: grade || '',
@@ -316,7 +326,7 @@ export function CardInspectModal({
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                      Quotazione Stimata ({getVariantLabel(variant, card.setId, card.tcgdexId)} · {priceAdj.label})
+                      {getVariantLabel(variant, card.setId, card.tcgdexId)} · {langAdj.label} · {priceAdj.label}
                     </div>
                     <div
                       className="font-display text-3xl font-extrabold tabular-nums mt-0.5"
@@ -324,12 +334,24 @@ export function CardInspectModal({
                     >
                       {formatMoney(unitPrice, currency)}
                     </div>
-                    <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-subtle)' }}>
-                      {basePrice !== null && priceAdj.factor !== 1
-                        ? `Base NM: ${formatMoney(basePrice, currency)} · `
-                        : ''}
-                      Aggiornato: {formatRelativeDate(card.priceUpdatedAt)}
-                      {quantity > 1 && ` · Totale ×${quantity}: ${formatMoney(totalValue, currency)}`}
+                    <div className="text-[11px] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5" style={{ color: 'var(--text-subtle)' }}>
+                      <span>
+                        Fonte: Cardmarket EU (via TCGdex)
+                        {basePrice !== null && (priceAdj.factor !== 1 || langAdj.factor !== 1)
+                          ? ` · Base NM: ${formatMoney(basePrice, currency)}`
+                          : ''}
+                      </span>
+                      <span>· Aggiornato: {formatRelativeDate(card.priceUpdatedAt)}</span>
+                      <a
+                        href={buildCardmarketUrl(card.name, card.localId, language)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-bold underline"
+                        style={{ color: 'var(--accent-blue-from)' }}
+                      >
+                        <span>Apri su Cardmarket</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
                     </div>
                   </div>
 
@@ -460,6 +482,23 @@ export function CardInspectModal({
                     {(Object.keys(CONDITION_LABELS) as CardCondition[]).map((c) => (
                       <option key={c} value={c}>
                         {CONDITION_LABELS[c]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
+                    Lingua (aggiorna valore)
+                  </label>
+                  <select
+                    value={language}
+                    onChange={(e) => setLanguage(e.target.value as CardLanguage)}
+                    className="soft-input w-full px-3 py-2 rounded-xl text-xs sm:text-sm"
+                  >
+                    {(Object.keys(LANGUAGE_LABELS) as CardLanguage[]).map((l) => (
+                      <option key={l} value={l}>
+                        {LANGUAGE_LABELS[l]}
                       </option>
                     ))}
                   </select>

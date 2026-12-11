@@ -260,6 +260,7 @@ export const api = {
       }
     } else {
       if (typeof body.albumId === 'string') card.albumId = body.albumId;
+      if (typeof body.language === 'string') card.language = body.language as CardLanguage;
       if (typeof body.condition === 'string') card.condition = body.condition as CardCondition;
       if (typeof body.grade === 'string') card.grade = body.grade.trim() || undefined;
       if (typeof body.variant === 'string') {

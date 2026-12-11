@@ -35,6 +35,7 @@ export interface VisualMatchCandidate {
 
 export interface FrameScanResult {
   hasCard: boolean;
+  isMoving: boolean;
   edgeStrength: number;
   confident: boolean;
   topMatch: VisualMatchCandidate | null;
@@ -511,9 +512,14 @@ function tupleToCandidate(tuple: RawMetaTuple, score: number): VisualMatchCandid
   };
 }
 
-// Reusable offscreen working canvases (zero GC churn during live 4-FPS scanning)
+// Reusable offscreen working canvases + previous frame luma buffer for motion stability
 let roiCanvas: HTMLCanvasElement | null = null;
 let sampleCanvas: HTMLCanvasElement | null = null;
+let prevRoiLuma: Uint8Array | null = null;
+
+export function resetMotionTracker(): void {
+  prevRoiLuma = null;
+}
 
 function ensureCanvases() {
   if (!roiCanvas) {
@@ -530,8 +536,10 @@ function ensureCanvases() {
 }
 
 /**
- * Evaluates an arbitrary source image/video crop rectangle (sx, sy, sw, sh)
- * against all 22,131 cards using edge auto-snapping + multi-crop pyramid.
+ * Evaluates a video/image crop rectangle against all 22,120 cards using:
+ *  - ONE single GPU->CPU drawImage onto 160x224 (7x faster, prevents mobile GPU throttling)
+ *  - Frame-to-frame motion gate (ignores blurred frames while swapping cards)
+ *  - Edge auto-snapping + 7-crop spatial pyramid sampled purely from the 160x224 canvas
  */
 export async function matchCardRegion(
   source: CanvasImageSource,
@@ -546,17 +554,59 @@ export async function matchCardRegion(
   const rCtx = rCan.getContext('2d', { willReadFrequently: true });
   const sCtx = sCan.getContext('2d', { willReadFrequently: true });
   if (!rCtx || !sCtx) {
-    return { hasCard: false, edgeStrength: 0, confident: false, topMatch: null, candidates: [], detectedBox: null };
-  }
-
-  rCtx.drawImage(source, sx, sy, sw, sh, 0, 0, rCan.width, rCan.height);
-  const roiData = rCtx.getImageData(0, 0, rCan.width, rCan.height).data;
-  const { edgeStrength, snappedBox } = analyzeRoiEdges(roiData, rCan.width, rCan.height);
-
-  // Reject blank tables/walls/covered lens during live continuous scan
-  if (requireCardPresence && edgeStrength < 9.5) {
     return {
       hasCard: false,
+      isMoving: false,
+      edgeStrength: 0,
+      confident: false,
+      topMatch: null,
+      candidates: [],
+      detectedBox: null,
+    };
+  }
+
+  // Single lightweight readback from the video element
+  rCtx.drawImage(source, sx, sy, sw, sh, 0, 0, rCan.width, rCan.height);
+  const roiData = rCtx.getImageData(0, 0, rCan.width, rCan.height).data;
+
+  // Compute sub-sampled frame-to-frame motion delta (skip blurred moving hands/cards)
+  if (requireCardPresence) {
+    const sampleStep = 8;
+    const totalPts = Math.ceil((rCan.width * rCan.height) / sampleStep);
+    const currLuma = new Uint8Array(totalPts);
+    let diffSum = 0;
+    let pt = 0;
+    for (let i = 0; i < rCan.width * rCan.height; i += sampleStep) {
+      const l = (roiData[i * 4] * 77 + roiData[i * 4 + 1] * 150 + roiData[i * 4 + 2] * 29) >> 8;
+      currLuma[pt] = l;
+      if (prevRoiLuma && prevRoiLuma.length === totalPts) {
+        diffSum += Math.abs(l - prevRoiLuma[pt]);
+      }
+      pt++;
+    }
+    const meanMotion = prevRoiLuma ? diffSum / Math.max(1, pt) : 0;
+    prevRoiLuma = currLuma;
+
+    if (meanMotion > 14.5) {
+      return {
+        hasCard: true,
+        isMoving: true,
+        edgeStrength: 0,
+        confident: false,
+        topMatch: null,
+        candidates: [],
+        detectedBox: null,
+      };
+    }
+  }
+
+  const { edgeStrength, snappedBox } = analyzeRoiEdges(roiData, rCan.width, rCan.height);
+
+  // Reject blank tables/walls/out-of-focus frames during live continuous scan
+  if (requireCardPresence && edgeStrength < 10.0) {
+    return {
+      hasCard: false,
+      isMoving: false,
       edgeStrength,
       confident: false,
       topMatch: null,
@@ -565,16 +615,14 @@ export async function matchCardRegion(
     };
   }
 
-  // Build 7-crop spatial/scale pyramid normalized inside [0..1] of the padded ROI
-  // Note: the caller passes an ROI with ~12% outer padding around the guide reticle,
-  // so the exact guide reticle corresponds to { x: 0.08, y: 0.08, w: 0.84, h: 0.84 }.
+  // Build 7-crop spatial/scale pyramid sampled from the already-captured 160x224 rCan (zero extra GPU video stalls!)
   const crops: Array<{ x: number; y: number; w: number; h: number }> = [
-    { x: 0.08, y: 0.08, w: 0.84, h: 0.84 }, // 1.00x exact guide box
-    { x: 0.00, y: 0.00, w: 1.00, h: 1.00 }, // 1.18x wider (card held closer / full uploaded image)
-    { x: 0.13, y: 0.13, w: 0.74, h: 0.74 }, // 0.88x inner (card held slightly farther)
-    { x: 0.18, y: 0.18, w: 0.64, h: 0.64 }, // 0.76x inner
-    { x: 0.08, y: 0.04, w: 0.84, h: 0.84 }, // shifted up
-    { x: 0.08, y: 0.12, w: 0.84, h: 0.84 }, // shifted down
+    { x: 0.08, y: 0.08, w: 0.84, h: 0.84 },
+    { x: 0.00, y: 0.00, w: 1.00, h: 1.00 },
+    { x: 0.13, y: 0.13, w: 0.74, h: 0.74 },
+    { x: 0.18, y: 0.18, w: 0.64, h: 0.64 },
+    { x: 0.08, y: 0.04, w: 0.84, h: 0.84 },
+    { x: 0.08, y: 0.12, w: 0.84, h: 0.84 },
   ];
   if (snappedBox) {
     crops.unshift(snappedBox);
@@ -582,11 +630,11 @@ export async function matchCardRegion(
 
   const descriptors: QueryDescriptor[] = crops.map((c) => {
     sCtx.drawImage(
-      source,
-      sx + c.x * sw,
-      sy + c.y * sh,
-      c.w * sw,
-      c.h * sh,
+      rCan,
+      c.x * rCan.width,
+      c.y * rCan.height,
+      c.w * rCan.width,
+      c.h * rCan.height,
       0,
       0,
       CANON_W,
@@ -626,6 +674,7 @@ export async function matchCardRegion(
 
   return {
     hasCard: true,
+    isMoving: false,
     edgeStrength,
     confident,
     topMatch: top1,

@@ -65,18 +65,67 @@ export function getCardBasePrice(
   return currency === 'USD' ? resolved.usd : resolved.eur;
 }
 
+export const LANGUAGE_MULTIPLIERS: Record<CardLanguage, number> = {
+  en: 1.1,  // English commands ~+10% premium over mixed EU Cardmarket average
+  fr: 1.05, // French holds strong EU collector demand
+  it: 1.0,  // Italian tracks Cardmarket EU baseline
+  de: 0.95, // German slightly below EN
+  ja: 0.9,  // Japanese varies by set (~-10% average on standard prints)
+  es: 0.85, // Spanish typically trades ~-15% below EU average
+};
+
+export function getLanguageMultiplier(language?: CardLanguage): {
+  factor: number;
+  label: string;
+} {
+  const lang = language || 'it';
+  const f = LANGUAGE_MULTIPLIERS[lang] ?? 1.0;
+  const pct = Math.round((f - 1) * 100);
+  const name = LANGUAGE_LABELS[lang] || lang.toUpperCase();
+  if (pct === 0) return { factor: 1, label: `${name} (base EU)` };
+  return { factor: f, label: `${name} (${pct > 0 ? '+' : ''}${pct}%)` };
+}
+
+/** Direct Cardmarket search URL pre-filtered for the card's name, number & language */
+export function buildCardmarketUrl(
+  name: string,
+  localId?: string,
+  language: CardLanguage = 'it'
+): string {
+  const cmLangIds: Record<CardLanguage, number> = {
+    en: 1,
+    fr: 2,
+    de: 3,
+    es: 4,
+    it: 5,
+    ja: 7,
+  };
+  const q = [name, localId].filter(Boolean).join(' ').trim();
+  const params = new URLSearchParams({
+    searchString: q,
+    language: String(cmLangIds[language] || 5),
+  });
+  return `https://www.cardmarket.com/it/Pokemon/Products/Singles?${params.toString()}`;
+}
+
 export function getCardUnitPrice(
-  card: Pick<CardEntry, 'pricing'> & { variant?: CardVariant; condition?: CardCondition; grade?: string },
+  card: Pick<CardEntry, 'pricing'> & {
+    variant?: CardVariant;
+    condition?: CardCondition;
+    grade?: string;
+    language?: CardLanguage;
+  },
   currency: Currency
 ): number | null {
   const base = getCardBasePrice(card, currency);
   if (base === null || base === undefined) return null;
-  const { factor } = getPriceMultiplier(card.condition, card.grade);
-  return Number((base * factor).toFixed(2));
+  const { factor: condFactor } = getPriceMultiplier(card.condition, card.grade);
+  const { factor: langFactor } = getLanguageMultiplier(card.language);
+  return Number((base * condFactor * langFactor).toFixed(2));
 }
 
 export function getCardTotalValue(
-  card: Pick<CardEntry, 'pricing' | 'quantity' | 'variant' | 'condition' | 'grade'>,
+  card: Pick<CardEntry, 'pricing' | 'quantity' | 'variant' | 'condition' | 'grade' | 'language'>,
   currency: Currency
 ): number {
   const unit = getCardUnitPrice(card, currency);

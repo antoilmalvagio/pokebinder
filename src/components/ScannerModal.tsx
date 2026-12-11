@@ -29,8 +29,10 @@ import type {
 } from '../types';
 import { computeClientPrices } from '../utils/clientTcg';
 import {
+  buildCardmarketUrl,
   CONDITION_LABELS,
   formatMoney,
+  getLanguageMultiplier,
   getPriceMultiplier,
   getVariantLabel,
   LANGUAGE_LABELS,
@@ -43,6 +45,7 @@ import {
 import {
   matchCardRegion,
   preloadVisualDatabase,
+  resetMotionTracker,
   type VisualMatchCandidate,
 } from '../utils/liveVisualIndex';
 
@@ -88,6 +91,7 @@ export function ScannerModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const scanningBusyRef = useRef(false);
+  const cooldownUntilRef = useRef(0);
   const streakRef = useRef<{ id: string; count: number; uncertainFrames: number }>({
     id: '',
     count: 0,
@@ -221,8 +225,8 @@ export function ScannerModal({
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: facingMode },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
         },
         audio: false,
       });
@@ -232,8 +236,21 @@ export function ScannerModal({
         await videoRef.current.play().catch(() => undefined);
       }
       const track = stream.getVideoTracks()[0];
-      const caps = track?.getCapabilities?.() as MediaTrackCapabilities & { torch?: boolean };
+      const caps = track?.getCapabilities?.() as MediaTrackCapabilities & {
+        torch?: boolean;
+        focusMode?: string[];
+      };
       setTorchSupported(Boolean(caps?.torch));
+
+      // Request continuous autofocus on Android/mobile cameras so focus never locks stale after multiple scans
+      if (caps?.focusMode?.includes('continuous')) {
+        track
+          .applyConstraints({
+            advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+          })
+          .catch(() => undefined);
+      }
+
       setCameraReady(true);
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
@@ -329,12 +346,26 @@ export function ScannerModal({
 
     const timer = window.setInterval(async () => {
       if (scanningBusyRef.current) return;
+      if (Date.now() < cooldownUntilRef.current) return;
+
+      const video = videoRef.current;
+      if (video && video.paused) {
+        video.play().catch(() => undefined);
+      }
+
       const crop = getVideoGuideCrop(0.1);
       if (!crop) return;
 
       scanningBusyRef.current = true;
       try {
         const res = await matchCardRegion(crop.video, crop.x, crop.y, crop.w, crop.h, true);
+
+        if (res.isMoving) {
+          setCardDetectedInFrame(true);
+          setLiveHint('Tieni ferma la carta un attimo...');
+          streakRef.current = { id: '', count: 0, uncertainFrames: 0 };
+          return;
+        }
 
         if (!res.hasCard || !res.topMatch) {
           setCardDetectedInFrame(false);
@@ -345,7 +376,7 @@ export function ScannerModal({
 
         setCardDetectedInFrame(true);
 
-        // High-confidence path: lock onto exact card after 2 consistent frames (~0.5s)!
+        // High-confidence path: lock onto exact card after 2 stable sharp frames (~0.6s)!
         if (res.confident) {
           if (streakRef.current.id === res.topMatch.tcgdexId) {
             streakRef.current.count += 1;
@@ -366,7 +397,7 @@ export function ScannerModal({
           return;
         }
 
-        // Uncertain path: card is clearly in frame, multiple visually close candidates
+        // Uncertain path: card is steady in frame, multiple visually close candidates
         if (res.topMatch.score >= 69.0) {
           streakRef.current.uncertainFrames += 1;
           setLiveHint('Carta rilevata — messa a fuoco opzioni...');
@@ -387,7 +418,7 @@ export function ScannerModal({
       } finally {
         scanningBusyRef.current = false;
       }
-    }, 260);
+    }, 300);
 
     return () => window.clearInterval(timer);
   }, [inputMode, cameraReady, dbReady, sheetMode, getVideoGuideCrop, captureCurrentVideoFrame]);
@@ -457,7 +488,43 @@ export function ScannerModal({
     setShowGradingPicker(false);
     setGrade('');
     setSearchQuery('');
+    setSelectedCard(null);
+    setLiveDetail(null);
+    setCapturedFile(null);
+    setCapturedPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return '';
+    });
+    resetMotionTracker();
     streakRef.current = { id: '', count: 0, uncertainFrames: 0 };
+    // 900ms cooldown so user has time to swap cards without re-scanning the previous card
+    cooldownUntilRef.current = Date.now() + 900;
+    setLiveHint('Pronto per la prossima carta...');
+  };
+
+  /** Tap on viewfinder to trigger a fresh autofocus cycle and reset scanner state */
+  const handleRefocusTap = async () => {
+    resetMotionTracker();
+    streakRef.current = { id: '', count: 0, uncertainFrames: 0 };
+    setLiveHint('Messa a fuoco fotocamera...');
+    const track = streamRef.current?.getVideoTracks()[0];
+    const caps = track?.getCapabilities?.() as MediaTrackCapabilities & { focusMode?: string[] };
+    if (track && caps?.focusMode) {
+      try {
+        if (caps.focusMode.includes('single-shot')) {
+          await track.applyConstraints({
+            advanced: [{ focusMode: 'single-shot' } as MediaTrackConstraintSet],
+          });
+        }
+        if (caps.focusMode.includes('continuous')) {
+          await track.applyConstraints({
+            advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+          });
+        }
+      } catch {
+        // Ignore if hardware rejects focus reset
+      }
+    }
   };
 
   const handleAddToCollection = async () => {
@@ -529,7 +596,9 @@ export function ScannerModal({
       : variantPricing.eur
     : null;
   const priceAdj = getPriceMultiplier(condition, grade);
-  const activePrice = basePrice !== null ? Number((basePrice * priceAdj.factor).toFixed(2)) : null;
+  const langAdj = getLanguageMultiplier(language);
+  const activePrice =
+    basePrice !== null ? Number((basePrice * priceAdj.factor * langAdj.factor).toFixed(2)) : null;
   const variantTipText = getContextualVariantTip(
     liveDetail?.setId,
     liveDetail?.setName || selectedCard?.setName,
@@ -597,7 +666,13 @@ export function ScannerModal({
 
       {/* ==================== LIVE CAMERA VIEWPORT (NO SHUTTER CLICK NEEDED!) ==================== */}
       {inputMode === 'camera' && (
-        <div ref={frameContainerRef} className="relative flex-1 w-full overflow-hidden">
+        <div
+          ref={frameContainerRef}
+          onClick={() => {
+            if (cameraReady && sheetMode === 'none') handleRefocusTap();
+          }}
+          className="relative flex-1 w-full overflow-hidden"
+        >
           <video
             ref={videoRef}
             autoPlay
@@ -710,14 +785,26 @@ export function ScannerModal({
                 </button>
               </div>
 
-              <div className="absolute bottom-5 inset-x-0 flex justify-center gap-2.5 px-4">
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute bottom-5 inset-x-0 flex justify-center gap-2.5 px-4"
+              >
                 <button
                   type="button"
                   disabled={!dbReady}
                   onClick={handleManualShowOptions}
                   className="px-5 py-2.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-xs font-bold transition disabled:opacity-40"
                 >
-                  Non si blocca? Mostra opzioni ora
+                  Mostra opzioni ora
+                </button>
+                <button
+                  type="button"
+                  onClick={startCamera}
+                  className="px-4 py-2.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-xs font-bold inline-flex items-center gap-1.5"
+                  title="Riavvia messa a fuoco fotocamera"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Rimetti a fuoco</span>
                 </button>
               </div>
             </>
@@ -880,9 +967,9 @@ export function ScannerModal({
                   {liveDetail?.setName || selectedCard.setName} · #{liveDetail?.localId || selectedCard.localId}
                   {liveDetail?.setTotal ? `/${liveDetail.setTotal}` : ''}
                 </p>
-                <div className="pt-1.5 inline-flex items-center gap-2 px-4 py-1.5 rounded-full pocket-recess">
+                <div className="pt-1.5 inline-flex flex-wrap items-center justify-center gap-2 px-4 py-1.5 rounded-full pocket-recess">
                   <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                    {priceAdj.label}:
+                    {priceAdj.label} · {langAdj.label}:
                   </span>
                   {loadingPrice ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--accent-blue-from)' }} />
@@ -894,6 +981,22 @@ export function ScannerModal({
                       {formatMoney(activePrice, currency)}
                     </span>
                   )}
+                </div>
+                <div className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                  Fonte: Cardmarket EU (via TCGdex) ·{' '}
+                  <a
+                    href={buildCardmarketUrl(
+                      liveDetail?.name || selectedCard.name,
+                      liveDetail?.localId || selectedCard.localId,
+                      language
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline font-semibold"
+                    style={{ color: 'var(--accent-blue-from)' }}
+                  >
+                    Verifica su Cardmarket ↗
+                  </a>
                 </div>
               </div>
             </div>
@@ -930,7 +1033,8 @@ export function ScannerModal({
                   const isSel = variant === v;
                   const vp = liveDetail?.pricing ? computeClientPrices(liveDetail.pricing, v) : null;
                   const vBase = vp ? (currency === 'USD' ? vp.usd : vp.eur) : null;
-                  const vPrice = vBase !== null ? Number((vBase * priceAdj.factor).toFixed(2)) : null;
+                  const vPrice =
+                    vBase !== null ? Number((vBase * priceAdj.factor * langAdj.factor).toFixed(2)) : null;
                   return (
                     <button
                       key={v}
