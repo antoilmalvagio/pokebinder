@@ -3,7 +3,9 @@ import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
-function pwaServiceWorker(): Plugin {
+const BUILD_ID = Date.now().toString(36);
+
+function pwaServiceWorker(buildVersion: string): Plugin {
   return {
     name: 'pokebinder-pwa-sw',
     apply: 'build',
@@ -28,7 +30,6 @@ function pwaServiceWorker(): Plugin {
         '/pokebinder-mark.svg',
       ];
 
-      const buildVersion = Date.now().toString(36);
       const source = fs
         .readFileSync(swTemplatePath, 'utf-8')
         .replace('__POKEBINDER_BUILD__', JSON.stringify(buildVersion))
@@ -40,12 +41,21 @@ function pwaServiceWorker(): Plugin {
         fileName: 'sw.js',
         source,
       });
+
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify({ version: buildVersion }),
+      });
     },
   };
 }
 
 export default defineConfig({
-  plugins: [react(), pwaServiceWorker()],
+  define: {
+    __APP_VERSION__: JSON.stringify(BUILD_ID),
+  },
+  plugins: [react(), pwaServiceWorker(BUILD_ID)],
   server: {
     port: 5173,
     host: true,

@@ -9,6 +9,7 @@ let installEvent: BeforeInstallPromptEvent | null = null;
 let updateReady = false;
 let installedFlag = false;
 let initialized = false;
+let activeReg: ServiceWorkerRegistration | null = null;
 
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((fn) => fn());
@@ -16,6 +17,9 @@ const subscribe = (fn: () => void) => {
   listeners.add(fn);
   return () => listeners.delete(fn);
 };
+
+export const CURRENT_BUILD_VERSION =
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
 
 export function isStandalone(): boolean {
   if (typeof window === 'undefined') return false;
@@ -32,10 +36,40 @@ export function isIosDevice(): boolean {
   return /iPad|iPhone|iPod/.test(ua) && !(window as Window & { MSStream?: unknown }).MSStream;
 }
 
-/**
- * Call once before React mounts so Chrome/Edge `beforeinstallprompt` is never missed,
- * and register the build-versioned service worker with automatic update detection.
- */
+export async function checkForAppUpdate(): Promise<boolean> {
+  if (!import.meta.env.PROD) return false;
+  try {
+    await activeReg?.update().catch(() => undefined);
+    const res = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (res.ok) {
+      const data = (await res.json()) as { version?: string };
+      if (data.version && data.version !== CURRENT_BUILD_VERSION) {
+        updateReady = true;
+        notify();
+        return true;
+      }
+    }
+  } catch {
+    // Offline or transient error
+  }
+  return updateReady;
+}
+
+export async function applyAppUpdate(): Promise<void> {
+  try {
+    await activeReg?.update();
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys.filter((k) => k.startsWith('pokebinder-shell-')).map((k) => caches.delete(k))
+      );
+    }
+  } catch {
+    // Ignore cleanup error
+  }
+  window.location.reload();
+}
+
 export function initPwa(): void {
   if (typeof window === 'undefined' || initialized) return;
   initialized = true;
@@ -56,22 +90,29 @@ export function initPwa(): void {
     return;
   }
 
-  const hadController = Boolean(navigator.serviceWorker.controller);
+  // Mutable flag so that after the initial install claims the page, future updates in the SAME session DO notify!
+  let hasController = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController) return;
+    if (!hasController) {
+      hasController = true;
+      return;
+    }
     updateReady = true;
     notify();
   });
 
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js', { scope: '/' })
+      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
       .then((reg) => {
-        const check = () => reg.update().catch(() => undefined);
-        setInterval(check, 30 * 60 * 1000);
+        activeReg = reg;
+        checkForAppUpdate();
+        setInterval(checkForAppUpdate, 5 * 60 * 1000);
         document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') check();
+          if (document.visibilityState === 'visible') checkForAppUpdate();
         });
+        window.addEventListener('focus', () => checkForAppUpdate());
+        window.addEventListener('pageshow', () => checkForAppUpdate());
       })
       .catch(() => undefined);
   });

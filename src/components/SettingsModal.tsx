@@ -3,11 +3,13 @@ import {
   Check,
   Download,
   KeyRound,
+  RefreshCw,
   Smartphone,
   Upload,
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { applyAppUpdate, checkForAppUpdate, CURRENT_BUILD_VERSION } from '../hooks/usePwaInstall';
 import type { AppSettings, CardLanguage, Currency } from '../types';
 import { LANGUAGE_LABELS } from '../utils/format';
 
@@ -192,6 +194,32 @@ export function SettingsModal({
               </div>
             </div>
           )}
+
+          {/* App Version & Manual Update Button */}
+          <div className="pocket-recess rounded-2xl p-3 flex items-center justify-between gap-2 text-xs">
+            <div>
+              <div className="font-bold">Versione App: {CURRENT_BUILD_VERSION}</div>
+              <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Controlla o forza l’aggiornamento all’ultima release
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                setStatus('Verifica aggiornamenti in corso...');
+                const found = await checkForAppUpdate();
+                if (found) {
+                  await applyAppUpdate();
+                } else {
+                  setStatus('Hai già l’ultima versione disponibile!');
+                }
+              }}
+              className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Aggiorna</span>
+            </button>
+          </div>
 
           {/* Backup Export / Import */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

@@ -6,5 +6,7 @@ data/collection.json
 data/uploads/*
 !data/uploads/.gitkeep
 *.log
+__pycache__/
+*.pyc
 .DS_Store
 Thumbs.db

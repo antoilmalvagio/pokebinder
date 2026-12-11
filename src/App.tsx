@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, Share, Smartphone, X } from 'lucide-react';
 import { api } from './api';
-import { usePwaInstall } from './hooks/usePwaInstall';
+import { applyAppUpdate, usePwaInstall } from './hooks/usePwaInstall';
 import type { Album, AlbumTheme, AppSettings, CardEntry, Currency } from './types';
 import { getCardTotalValue } from './utils/format';
 import { TopBar } from './components/TopBar';
@@ -208,7 +208,7 @@ export default function App() {
             <span className="font-semibold">È disponibile una nuova versione di PokéBinder</span>
             <button
               type="button"
-              onClick={() => window.location.reload()}
+              onClick={() => applyAppUpdate()}
               className="soft-btn-primary px-3.5 py-1 rounded-full font-bold shrink-0"
             >
               Aggiorna ora
