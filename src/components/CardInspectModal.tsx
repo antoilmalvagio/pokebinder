@@ -16,6 +16,7 @@ import type {
   CardVariant,
   Currency,
 } from '../types';
+import { computeClientPrices } from '../utils/clientTcg';
 import {
   CONDITION_LABELS,
   formatMoney,
@@ -23,7 +24,9 @@ import {
   getCardBasePrice,
   getCardUnitPrice,
   getPriceMultiplier,
+  getVariantLabel,
   GRADE_MULTIPLIERS,
+  isExStampedEraSet,
   LANGUAGE_LABELS,
   VARIANT_LABELS,
 } from '../utils/format';
@@ -69,10 +72,14 @@ export function CardInspectModal({
     ? card.officialImage || card.photoUrl
     : card.photoUrl || card.officialImage;
 
-  // Live-adjusted valuation reacts immediately as user changes Condition or Grade!
-  const basePrice = getCardBasePrice(card, currency);
+  // Live-adjusted valuation reacts immediately as user changes Variant, Condition or Grade!
+  const effectivePricing =
+    card.pricing?.cardmarket || card.pricing?.tcgplayer
+      ? computeClientPrices(card.pricing, variant)
+      : card.pricing;
+  const basePrice = getCardBasePrice({ pricing: effectivePricing }, currency);
   const priceAdj = getPriceMultiplier(condition, grade);
-  const unitPrice = getCardUnitPrice({ pricing: card.pricing, condition, grade }, currency);
+  const unitPrice = getCardUnitPrice({ pricing: effectivePricing, condition, grade }, currency);
   const totalValue = (unitPrice || 0) * quantity;
   const parsedPurchase = purchasePrice.trim() !== '' ? Number(purchasePrice) : null;
   const profit =
@@ -309,7 +316,7 @@ export function CardInspectModal({
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                      Quotazione Stimata ({VARIANT_LABELS[variant]} · {priceAdj.label})
+                      Quotazione Stimata ({getVariantLabel(variant, card.setId, card.tcgdexId)} · {priceAdj.label})
                     </div>
                     <div
                       className="font-display text-3xl font-extrabold tabular-nums mt-0.5"
@@ -428,10 +435,15 @@ export function CardInspectModal({
                   >
                     {(Object.keys(VARIANT_LABELS) as CardVariant[]).map((v) => (
                       <option key={v} value={v}>
-                        {VARIANT_LABELS[v]}
+                        {getVariantLabel(v, card.setId, card.tcgdexId)}
                       </option>
                     ))}
                   </select>
+                  {isExStampedEraSet(card.setId, card.tcgdexId) && (
+                    <p className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                      Se ha il logo del set nel disegno / scritta nome oro → scegli Reverse.
+                    </p>
+                  )}
                 </div>
 
                 <div>

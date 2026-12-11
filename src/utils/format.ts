@@ -88,9 +88,22 @@ export function getPrimaryCardImage(card: Pick<CardEntry, 'photoUrl' | 'official
 export const VARIANT_LABELS: Record<CardVariant, string> = {
   normal: 'Normale',
   holo: 'Olografica (Holo)',
-  reverse: 'Reverse Holo',
+  reverse: 'Reverse Holo (o Timbro Set / Oro)',
   firstEdition: '1ª Edizione',
 };
+
+export function isExStampedEraSet(setId?: string, tcgdexId?: string): boolean {
+  const id = (setId || tcgdexId?.split('-')[0] || '').toLowerCase();
+  // EX Team Rocket Returns (ex7) through EX Power Keepers (ex16) used Set-Logo Stamped Reverse Holos (with Gold Name on Rares)
+  return /^ex(?:7|8|9|10|11|12|13|14|15|16)$/.test(id);
+}
+
+export function getVariantLabel(variant: CardVariant, setId?: string, tcgdexId?: string): string {
+  if (variant === 'reverse' && isExStampedEraSet(setId, tcgdexId)) {
+    return 'Reverse (Timbro Serie / Nome Oro)';
+  }
+  return VARIANT_LABELS[variant];
+}
 
 export const CONDITION_LABELS: Record<CardCondition, string> = {
   Mint: 'Mint (M)',

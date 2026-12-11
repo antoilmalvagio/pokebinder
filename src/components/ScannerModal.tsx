@@ -25,10 +25,13 @@ import type {
   Currency,
   TcgSearchResult,
 } from '../types';
+import { computeClientPrices } from '../utils/clientTcg';
 import {
   CONDITION_LABELS,
   formatMoney,
   getPriceMultiplier,
+  getVariantLabel,
+  isExStampedEraSet,
   LANGUAGE_LABELS,
   VARIANT_LABELS,
 } from '../utils/format';
@@ -438,12 +441,14 @@ export function ScannerModal({
     if (!selectedCard) return;
     setSaving(true);
     try {
-      const pricing: CardPricing = liveDetail?.pricing || {
-        eur: null,
-        usd: null,
-        cardmarket: null,
-        tcgplayer: null,
-      };
+      const pricing: CardPricing = liveDetail?.pricing
+        ? computeClientPrices(liveDetail.pricing, variant)
+        : {
+            eur: null,
+            usd: null,
+            cardmarket: null,
+            tcgplayer: null,
+          };
 
       const fd = new FormData();
       if (capturedFile) fd.append('photo', capturedFile);
@@ -491,13 +496,17 @@ export function ScannerModal({
     }
   };
 
-  const basePrice = liveDetail
+  const variantPricing = liveDetail?.pricing
+    ? computeClientPrices(liveDetail.pricing, variant)
+    : null;
+  const basePrice = variantPricing
     ? currency === 'USD'
-      ? liveDetail.pricing.usd
-      : liveDetail.pricing.eur
+      ? variantPricing.usd
+      : variantPricing.eur
     : null;
   const priceAdj = getPriceMultiplier(condition, grade);
   const activePrice = basePrice !== null ? Number((basePrice * priceAdj.factor).toFixed(2)) : null;
+  const isExStamped = isExStampedEraSet(liveDetail?.setId, selectedCard?.tcgdexId);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col">
@@ -870,7 +879,7 @@ export function ScannerModal({
               >
                 {(Object.keys(VARIANT_LABELS) as CardVariant[]).map((v) => (
                   <option key={v} value={v}>
-                    {VARIANT_LABELS[v]}
+                    {getVariantLabel(v, liveDetail?.setId, selectedCard.tcgdexId)}
                   </option>
                 ))}
               </select>
@@ -901,6 +910,13 @@ export function ScannerModal({
                 ))}
               </select>
             </div>
+
+            {isExStamped && (
+              <p className="text-[11px] text-center px-2" style={{ color: 'var(--text-muted)' }}>
+                Suggerimento Era EX: se ha il <strong>logo della serie nell’illustrazione</strong> (e il{' '}
+                <strong>nome dorato</strong> sulle Rare), seleziona <strong>Reverse (Timbro Serie / Nome Oro)</strong>!
+              </p>
+            )}
 
             {albums.length > 1 && (
               <div className="flex items-center justify-between gap-2 text-xs">

@@ -41,8 +41,7 @@ export function computeCardPrices(pricing, variant = 'normal') {
     const avg30Holo = cm['avg30-holo'] ?? null;
     const lowHolo = cm['low-holo'] ?? cm.lowHolo ?? null;
 
-    const isHoloLike = variant === 'holo' || variant === 'reverse' || variant === 'firstEdition';
-    if (isHoloLike) {
+    if (variant === 'reverse') {
       eur = trendHolo || avgHolo || avg7Holo || avg30Holo || lowHolo || null;
     }
     if (!eur || eur <= 0) {

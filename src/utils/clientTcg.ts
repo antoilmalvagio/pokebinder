@@ -49,8 +49,10 @@ export function computeClientPrices(pricing: any, variant: CardVariant = 'normal
     const avg30Holo = cm['avg30-holo'] ?? null;
     const lowHolo = cm['low-holo'] ?? cm.lowHolo ?? null;
 
-    const isHoloLike = variant === 'holo' || variant === 'reverse' || variant === 'firstEdition';
-    if (isHoloLike) {
+    // In Cardmarket's price guide schema:
+    // - `trend` / `avg` is the card's base finish (Normal for C/UC, or standard Holo for Rare Holo / ex / V)
+    // - `trend-holo` / `avg-holo` is Cardmarket's Reverse Holo column (including EX-era Stamped Gold-Name Reverse Holos!)
+    if (variant === 'reverse') {
       eur = trendHolo || avgHolo || avg7Holo || avg30Holo || lowHolo || null;
     }
     if (!eur || eur <= 0) {

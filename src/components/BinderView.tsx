@@ -14,6 +14,7 @@ import type { Album, CardEntry, Currency } from '../types';
 import {
   formatMoney,
   getCardUnitPrice,
+  isExStampedEraSet,
   LANGUAGE_LABELS,
 } from '../utils/format';
 
@@ -254,7 +255,9 @@ export function BinderView({
               card.variant === 'holo'
                 ? 'Holo'
                 : card.variant === 'reverse'
-                  ? 'Reverse'
+                  ? isExStampedEraSet(card.setId, card.tcgdexId)
+                    ? 'Reverse (Timbro)'
+                    : 'Reverse'
                   : card.variant === 'firstEdition'
                     ? '1ª Ed.'
                     : 'Normale';
