@@ -153,9 +153,20 @@ export function isExStampedEraSet(setId?: string, tcgdexId?: string): boolean {
   return /^ex(?:7|8|9|10|11|12|13|14|15|16)$/.test(id);
 }
 
+export function isExEnergyFoilSet(setId?: string, tcgdexId?: string): boolean {
+  const id = (setId || tcgdexId?.split('-')[0] || '').toLowerCase();
+  // EX Hidden Legends (ex5) & EX FireRed & LeafGreen (ex6) used holographic Energy symbols inside the artwork box for Reverse Holos
+  return /^ex(?:5|6)$/.test(id);
+}
+
 export function getVariantLabel(variant: CardVariant, setId?: string, tcgdexId?: string): string {
-  if (variant === 'reverse' && isExStampedEraSet(setId, tcgdexId)) {
-    return 'Reverse (Timbro Serie / Nome Oro)';
+  if (variant === 'reverse') {
+    if (isExStampedEraSet(setId, tcgdexId)) {
+      return 'Reverse (Timbro Serie / Nome Oro)';
+    }
+    if (isExEnergyFoilSet(setId, tcgdexId)) {
+      return 'Reverse (Simboli Energia Holo)';
+    }
   }
   return VARIANT_LABELS[variant];
 }

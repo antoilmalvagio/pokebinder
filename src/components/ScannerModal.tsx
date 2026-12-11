@@ -92,11 +92,8 @@ export function ScannerModal({
 
   const scanningBusyRef = useRef(false);
   const cooldownUntilRef = useRef(0);
-  const streakRef = useRef<{ id: string; count: number; uncertainFrames: number }>({
-    id: '',
-    count: 0,
-    uncertainFrames: 0,
-  });
+  const recentFramesRef = useRef<VisualMatchCandidate[][]>([]);
+  const emptyFramesRef = useRef(0);
 
   const [inputMode, setInputMode] = useState<InputMode>('camera');
   const [sheetMode, setSheetMode] = useState<SheetMode>('none');
@@ -222,14 +219,22 @@ export function ScannerModal({
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: facingMode },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-        audio: false,
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
+          audio: false,
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: facingMode } },
+          audio: false,
+        });
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -318,31 +323,85 @@ export function ScannerModal({
     return { video, x, y, w, h };
   }, []);
 
-  /** Silently freezes the current 5:7 video crop as a File so user also keeps their real photo */
-  const captureCurrentVideoFrame = useCallback(async () => {
-    const crop = getVideoGuideCrop(0);
-    if (!crop) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = 700;
-    canvas.height = 980;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(crop.video, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.9));
-    if (!blob) return;
-    const file = new File([blob], `scan-${Date.now()}.jpg`, { type: 'image/jpeg' });
-    setCapturedFile(file);
-    setCapturedPreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return URL.createObjectURL(file);
-    });
-  }, [getVideoGuideCrop]);
+  /** Silently freezes the detected 5:7 card crop from video as a File so user keeps a clean card photo */
+  const captureCurrentVideoFrame = useCallback(
+    async (
+      roiCrop?: { video: HTMLVideoElement; x: number; y: number; w: number; h: number } | null,
+      detectedBox?: { x: number; y: number; w: number; h: number } | null
+    ) => {
+      const baseCrop = roiCrop || getVideoGuideCrop(0);
+      if (!baseCrop) return;
 
-  // 3. CONTINUOUS ZERO-CLICK LIVE AUTO-SCANNER LOOP (~4 scans/sec when sheet is closed!)
+      let sx = baseCrop.x;
+      let sy = baseCrop.y;
+      let sw = baseCrop.w;
+      let sh = baseCrop.h;
+      if (roiCrop && detectedBox && detectedBox.w > 0.35 && detectedBox.h > 0.35) {
+        sx = roiCrop.x + detectedBox.x * roiCrop.w;
+        sy = roiCrop.y + detectedBox.y * roiCrop.h;
+        sw = detectedBox.w * roiCrop.w;
+        sh = detectedBox.h * roiCrop.h;
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 700;
+      canvas.height = 980;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(baseCrop.video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.9));
+      if (!blob) return;
+      const file = new File([blob], `scan-${Date.now()}.jpg`, { type: 'image/jpeg' });
+      setCapturedFile(file);
+      setCapturedPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(file);
+      });
+    },
+    [getVideoGuideCrop]
+  );
+
+  // 3. CONTINUOUS ZERO-CLICK LIVE AUTO-SCANNER LOOP (~3 scans/sec with multi-frame temporal voting)
   useEffect(() => {
     if (inputMode !== 'camera' || !cameraReady || !dbReady || sheetMode !== 'none') {
       return;
     }
+
+    const mergeTemporalCandidates = (frames: VisualMatchCandidate[][]) => {
+      const map = new Map<
+        string,
+        { cand: VisualMatchCandidate; sumScore: number; bestScore: number; hits: number }
+      >();
+      for (const list of frames) {
+        for (const c of list) {
+          const prev = map.get(c.tcgdexId);
+          if (prev) {
+            prev.sumScore += c.score;
+            if (c.score > prev.bestScore) {
+              prev.bestScore = c.score;
+              prev.cand = c;
+            }
+            prev.hits += 1;
+          } else {
+            map.set(c.tcgdexId, { cand: c, sumScore: c.score, bestScore: c.score, hits: 1 });
+          }
+        }
+      }
+      return Array.from(map.values())
+        .map((entry) => {
+          const mean = entry.sumScore / entry.hits;
+          const temporalScore = mean * 0.62 + entry.bestScore * 0.38 + (entry.hits - 1) * 1.4;
+          return {
+            candidate: {
+              ...entry.cand,
+              score: Math.round(temporalScore * 10) / 10,
+            },
+            hits: entry.hits,
+            bestScore: entry.bestScore,
+          };
+        })
+        .sort((a, b) => b.candidate.score - a.candidate.score);
+    };
 
     const timer = window.setInterval(async () => {
       if (scanningBusyRef.current) return;
@@ -353,7 +412,7 @@ export function ScannerModal({
         video.play().catch(() => undefined);
       }
 
-      const crop = getVideoGuideCrop(0.1);
+      const crop = getVideoGuideCrop(0.12);
       if (!crop) return;
 
       scanningBusyRef.current = true;
@@ -362,100 +421,156 @@ export function ScannerModal({
 
         if (res.isMoving) {
           setCardDetectedInFrame(true);
-          setLiveHint('Tieni ferma la carta un attimo...');
-          streakRef.current = { id: '', count: 0, uncertainFrames: 0 };
+          setLiveHint('Stabilizza un attimo l’inquadratura...');
+          // Keep only the most recent frame instead of hard-wiping progress on micro movement
+          recentFramesRef.current = recentFramesRef.current.slice(-1);
           return;
         }
 
         if (!res.hasCard || !res.topMatch) {
-          setCardDetectedInFrame(false);
-          setLiveHint('Inquadra una carta Pokémon nella cornice...');
-          streakRef.current = { id: '', count: 0, uncertainFrames: 0 };
+          emptyFramesRef.current += 1;
+          if (emptyFramesRef.current >= 2) {
+            setCardDetectedInFrame(false);
+            setLiveHint('Allinea la carta nella cornice (anche dal raccoglitore)...');
+            recentFramesRef.current = [];
+          }
           return;
         }
 
+        emptyFramesRef.current = 0;
         setCardDetectedInFrame(true);
 
-        // High-confidence path: lock onto exact card after 2 stable sharp frames (~0.6s)!
-        if (res.confident) {
-          if (streakRef.current.id === res.topMatch.tcgdexId) {
-            streakRef.current.count += 1;
-          } else {
-            streakRef.current = { id: res.topMatch.tcgdexId, count: 1, uncertainFrames: 0 };
-          }
+        // Push current frame candidates into rolling 3-frame temporal window
+        recentFramesRef.current = [...recentFramesRef.current.slice(-2), res.candidates];
+        const merged = mergeTemporalCandidates(recentFramesRef.current);
+        const topEntry = merged[0];
+        if (!topEntry) return;
 
-          setLiveHint(`Riconoscimento: ${res.topMatch.name}...`);
+        const topCand = topEntry.candidate;
+        const nextDistinct = merged.find(
+          (m) => m.candidate.tcgdexId !== topCand.tcgdexId && m.candidate.name !== topCand.name
+        );
+        const margin = nextDistinct ? topCand.score - nextDistinct.candidate.score : 10;
+        const setAmbiguous = merged[1] ? topCand.score - merged[1].candidate.score < 1.1 : false;
 
-          if (streakRef.current.count >= 2) {
-            await captureCurrentVideoFrame();
-            setCandidates(res.candidates);
-            setSelectedCard(res.topMatch);
-            setShowCapturedPhoto(false);
-            setSheetMode('single');
-            streakRef.current = { id: '', count: 0, uncertainFrames: 0 };
-          }
+        // Confident auto-lock: either seen consistently across >=2 frames with clear margin, or ultra-high single-frame match
+        const temporalConfident =
+          !setAmbiguous &&
+          ((topEntry.hits >= 2 && topCand.score >= 80.5 && margin >= 2.2) ||
+            (res.confident && topCand.score >= 86.5 && margin >= 4.2));
+
+        if (temporalConfident) {
+          await captureCurrentVideoFrame(crop, res.detectedBox);
+          setCandidates(merged.slice(0, 12).map((m) => m.candidate));
+          setSelectedCard(topCand);
+          setShowCapturedPhoto(false);
+          setSheetMode('single');
+          recentFramesRef.current = [];
           return;
         }
 
-        // Uncertain path: card is steady in frame, multiple visually close candidates
-        if (res.topMatch.score >= 69.0) {
-          streakRef.current.uncertainFrames += 1;
-          setLiveHint('Carta rilevata — messa a fuoco opzioni...');
+        if (topEntry.hits >= 1 && topCand.score >= 79.0) {
+          setLiveHint(`Riconoscimento: ${topCand.name}...`);
+        }
 
-          if (streakRef.current.uncertainFrames >= 4) {
-            await captureCurrentVideoFrame();
-            setCandidates(res.candidates);
-            setSelectedCard(res.topMatch);
-            setSheetMode('options');
-            streakRef.current = { id: '', count: 0, uncertainFrames: 0 };
-          }
+        // Uncertain / multiple visually close cards (e.g. heavy foil glare or same-art reprint):
+        // Open visual 3-column preview grid once a real stationary card repeats across frames!
+        const hasRepeatingCandidate = merged.slice(0, 5).some((m) => m.hits >= 2);
+        if (recentFramesRef.current.length >= 3 && hasRepeatingCandidate && topCand.score >= 76.2) {
+          await captureCurrentVideoFrame(crop, res.detectedBox);
+          setCandidates(merged.slice(0, 12).map((m) => m.candidate));
+          setSelectedCard(topCand);
+          setSheetMode('options');
+          recentFramesRef.current = [];
+          return;
+        }
+
+        if (topCand.score < 76.2) {
+          setLiveHint('Avvicina o centra i bordi della carta nella cornice...');
         } else {
-          setLiveHint('Avvicina leggermente la carta alla cornice...');
-          streakRef.current.uncertainFrames = Math.max(0, streakRef.current.uncertainFrames - 1);
+          setLiveHint('Carta rilevata — verifica dettagli...');
         }
       } catch {
         // Ignore transient frame read errors
       } finally {
         scanningBusyRef.current = false;
       }
-    }, 360);
+    }, 340);
 
     return () => window.clearInterval(timer);
   }, [inputMode, cameraReady, dbReady, sheetMode, getVideoGuideCrop, captureCurrentVideoFrame]);
 
-  /** Manual instant trigger ("Mostra opzioni ora") in case user doesn't want to wait 1s */
+  /** Manual instant trigger ("Mostra opzioni") in case user wants immediate selection */
   const handleManualShowOptions = async () => {
-    const crop = getVideoGuideCrop(0.1);
+    const crop = getVideoGuideCrop(0.12);
     if (!crop || !dbReady) return;
-    await captureCurrentVideoFrame();
     const res = await matchCardRegion(crop.video, crop.x, crop.y, crop.w, crop.h, false);
+    await captureCurrentVideoFrame(crop, res.detectedBox);
     setCandidates(res.candidates);
     setSelectedCard(res.topMatch);
     setSheetMode(res.confident && res.topMatch ? 'single' : 'options');
   };
 
-  /** Gallery uploaded photo -> instant 22,131-card visual match */
+  /** Gallery uploaded photo -> instant 22,120-card visual match + auto card crop */
   const handleGalleryFile = async (file: File) => {
     if (!file.type.startsWith('image/')) return;
-    const url = URL.createObjectURL(file);
-    setCapturedFile(file);
-    setCapturedPreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return url;
-    });
+    const rawUrl = URL.createObjectURL(file);
 
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const i = new Image();
-      i.onload = () => resolve(i);
-      i.onerror = reject;
-      i.src = url;
-    });
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const i = new Image();
+        i.onload = () => resolve(i);
+        i.onerror = reject;
+        i.src = rawUrl;
+      });
 
-    const res = await matchCardRegion(img, 0, 0, img.naturalWidth, img.naturalHeight, false);
-    setCandidates(res.candidates);
-    setSelectedCard(res.topMatch);
-    setShowCapturedPhoto(false);
-    setSheetMode(res.confident && res.topMatch ? 'single' : 'options');
+      const res = await matchCardRegion(img, 0, 0, img.naturalWidth, img.naturalHeight, false);
+
+      let finalFile = file;
+      let finalUrl = rawUrl;
+      if (
+        res.detectedBox &&
+        res.detectedBox.w > 0.3 &&
+        res.detectedBox.h > 0.3 &&
+        (res.detectedBox.w < 0.93 || res.detectedBox.h < 0.93)
+      ) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 700;
+        canvas.height = 980;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(
+            img,
+            res.detectedBox.x * img.naturalWidth,
+            res.detectedBox.y * img.naturalHeight,
+            res.detectedBox.w * img.naturalWidth,
+            res.detectedBox.h * img.naturalHeight,
+            0,
+            0,
+            canvas.width,
+            canvas.height
+          );
+          const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.92));
+          if (blob) {
+            finalFile = new File([blob], `card-${Date.now()}.jpg`, { type: 'image/jpeg' });
+            finalUrl = URL.createObjectURL(finalFile);
+            URL.revokeObjectURL(rawUrl);
+          }
+        }
+      }
+
+      setCapturedFile(finalFile);
+      setCapturedPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return finalUrl;
+      });
+      setCandidates(res.candidates);
+      setSelectedCard(res.topMatch);
+      setShowCapturedPhoto(false);
+      setSheetMode(res.confident && res.topMatch ? 'single' : 'options');
+    } catch {
+      URL.revokeObjectURL(rawUrl);
+    }
   };
 
   const handleManualCatalogSearch = async (e: React.FormEvent) => {
@@ -496,33 +611,28 @@ export function ScannerModal({
       return '';
     });
     resetMotionTracker();
-    streakRef.current = { id: '', count: 0, uncertainFrames: 0 };
+    recentFramesRef.current = [];
+    emptyFramesRef.current = 0;
     // 900ms cooldown so user has time to swap cards without re-scanning the previous card
     cooldownUntilRef.current = Date.now() + 900;
     setLiveHint('Pronto per la prossima carta...');
   };
 
-  /** Tap on viewfinder to trigger a fresh autofocus cycle and reset scanner state */
+  /** Tap on viewfinder to ensure continuous autofocus and reset temporal buffer without locking lens */
   const handleRefocusTap = async () => {
     resetMotionTracker();
-    streakRef.current = { id: '', count: 0, uncertainFrames: 0 };
-    setLiveHint('Messa a fuoco fotocamera...');
+    recentFramesRef.current = [];
+    emptyFramesRef.current = 0;
+    setLiveHint('Messa a fuoco continua attiva...');
     const track = streamRef.current?.getVideoTracks()[0];
     const caps = track?.getCapabilities?.() as MediaTrackCapabilities & { focusMode?: string[] };
-    if (track && caps?.focusMode) {
+    if (track && caps?.focusMode?.includes('continuous')) {
       try {
-        if (caps.focusMode.includes('single-shot')) {
-          await track.applyConstraints({
-            advanced: [{ focusMode: 'single-shot' } as MediaTrackConstraintSet],
-          });
-        }
-        if (caps.focusMode.includes('continuous')) {
-          await track.applyConstraints({
-            advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
-          });
-        }
+        await track.applyConstraints({
+          advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+        });
       } catch {
-        // Ignore if hardware rejects focus reset
+        // Ignore if hardware rejects focus constraint
       }
     }
   };
@@ -686,10 +796,10 @@ export function ScannerModal({
 
           {/* Card Alignment Reticle */}
           {cameraReady && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center p-6 pointer-events-none">
+            <div className="absolute inset-0 flex flex-col items-center justify-center p-4 pointer-events-none">
               <div
                 ref={guideBoxRef}
-                className={`relative aspect-[5/7] h-[66%] max-h-[410px] rounded-2xl transition-all duration-200 ${
+                className={`relative w-[74vw] max-w-[285px] max-h-[62vh] aspect-[5/7] rounded-2xl transition-transform duration-200 ${
                   cardDetectedInFrame ? 'scale-[1.01]' : ''
                 }`}
                 style={{

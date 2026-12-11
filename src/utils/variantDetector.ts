@@ -1,5 +1,5 @@
 import type { CardVariant } from '../types';
-import { isExStampedEraSet } from './format';
+import { isExEnergyFoilSet, isExStampedEraSet } from './format';
 
 export interface VariantDetectionHint {
   suggestedVariant: CardVariant;
@@ -59,6 +59,11 @@ export function getContextualVariantTip(
   if (isExStampedEraSet(setId, tcgdexId) && available.includes('reverse')) {
     const labelSet = setName || 'della serie';
     return `Come distinguerla (${labelSet}): guarda nell’angolo in basso a destra dentro il disegno. Se c’è stampato il logo "${labelSet}" (e sulle Rare anche il nome del Pokémon dorato), è la Reverse; senza scritta nel disegno è la versione standard.`;
+  }
+
+  // 1b) Era EX 2004 Energy-Foil Reverse (EX Leggende Nascoste ex5 & EX RossoFuoco/VerdeFoglia ex6)
+  if (isExEnergyFoilSet(setId, tcgdexId) && available.includes('reverse')) {
+    return `Come distinguerla (${setName || 'Era EX 2004'}): inclina la carta guardando DENTRO il riquadro del disegno. Se compaiono grandi simboli Energia olografici (Erba, Fuoco, Acqua, Lotta…) sovrapposti all’illustrazione, è la Reverse Holo!`;
   }
 
   // 2) Vintage WotC 1st Edition era (Base, Jungle, Fossil, Team Rocket, Gym, Neo)
