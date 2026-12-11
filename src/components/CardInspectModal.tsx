@@ -183,13 +183,13 @@ export function CardInspectModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
-      style={{ background: 'var(--modal-backdrop)', backdropFilter: 'blur(10px)' }}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5"
+      style={{ background: 'var(--modal-backdrop)' }}
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="binder-sheet w-full max-w-4xl rounded-3xl overflow-hidden my-auto max-h-[92vh] flex flex-col"
+        className="binder-sheet w-full max-w-4xl rounded-t-3xl sm:rounded-3xl overflow-hidden max-h-[92dvh] flex flex-col"
       >
         {/* Top Quiet Header */}
         <div
@@ -222,11 +222,14 @@ export function CardInspectModal({
         </div>
 
         {/* Showroom Body */}
-        <div className="overflow-y-auto p-5 sm:p-6">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-7 items-start">
+        <div
+          className="overflow-y-auto overscroll-contain p-4 sm:p-6"
+          style={{ paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))' }}
+        >
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-7 items-start">
             {/* LEFT: 3D Tactile Card Inspection */}
-            <div className="md:col-span-5 flex flex-col items-center space-y-4">
-              <div className="tilt-stage w-full max-w-[270px]">
+            <div className="md:col-span-5 flex flex-col items-center space-y-3">
+              <div className="tilt-stage w-full max-w-[195px] sm:max-w-[260px]">
                 <div
                   onMouseMove={handleMouseMove}
                   onMouseLeave={handleResetTilt}

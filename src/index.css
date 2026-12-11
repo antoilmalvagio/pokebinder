@@ -3,144 +3,146 @@
 @tailwind utilities;
 
 :root {
-  /* Light Mode — Pearl Collector Tabletop (Pokémon TCG Pocket inspired) */
+  /* Light Mode — Pearl Collector Tabletop */
   --bg-top: #f7faff;
   --bg-mid: #edf2f9;
   --bg-end: #e9ecf6;
+  --header-bg: rgba(240, 245, 252, 0.96);
+  --nav-bg: rgba(250, 252, 255, 0.97);
   --text-main: #223042;
   --text-muted: #66788f;
   --text-subtle: #8b9bb0;
 
   --surface-pill: linear-gradient(180deg, #ffffff 0%, #f3f7fc 100%);
-  --surface-pill-border: rgba(255, 255, 255, 0.92);
-  --surface-pill-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 1),
-    inset 0 -1px 2px rgba(148, 163, 184, 0.16),
-    0 6px 18px rgba(36, 58, 94, 0.08),
-    0 1.5px 3px rgba(36, 58, 94, 0.05);
+  --surface-pill-border: rgba(216, 226, 240, 0.95);
+  --surface-pill-shadow: 0 2px 8px rgba(36, 58, 94, 0.08);
 
-  --sheet-bg: linear-gradient(180deg, #fafcfe 0%, #ecf1f8 100%);
-  --sheet-border: rgba(255, 255, 255, 0.95);
-  --sheet-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 14px 36px rgba(36, 58, 94, 0.10),
-    0 2px 6px rgba(36, 58, 94, 0.05);
+  --sheet-bg: linear-gradient(180deg, #fafcfe 0%, #eff4fa 100%);
+  --sheet-border: rgba(216, 226, 240, 0.9);
+  --sheet-shadow: 0 6px 20px rgba(36, 58, 94, 0.09);
 
-  --pocket-bg: linear-gradient(180deg, #e1e8f3 0%, #edf2f9 100%);
-  --pocket-border: rgba(186, 200, 220, 0.6);
-  --pocket-shadow:
-    inset 0 2.5px 6px rgba(36, 58, 94, 0.13),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.9);
+  --pocket-bg: #e7eef7;
+  --pocket-border: rgba(186, 200, 220, 0.65);
+  --pocket-shadow: inset 0 1.5px 4px rgba(36, 58, 94, 0.11);
 
   --accent-blue-from: #3b7ddd;
   --accent-blue-to: #245ec0;
   --accent-red-from: #e64d43;
   --accent-red-to: #c82d26;
-  --divider: rgba(148, 163, 184, 0.25);
-  --modal-backdrop: rgba(24, 36, 56, 0.45);
+  --divider: rgba(148, 163, 184, 0.24);
+  --modal-backdrop: rgba(14, 20, 34, 0.62);
 }
 
 html.dark {
-  /* Dark Mode — Calm Collector Velvet Tabletop (Zero neon vibecode!) */
+  /* Dark Mode — Calm Collector Velvet Tabletop */
   --bg-top: #181d29;
   --bg-mid: #121620;
   --bg-end: #0e111a;
+  --header-bg: rgba(18, 22, 32, 0.96);
+  --nav-bg: rgba(20, 25, 36, 0.98);
   --text-main: #edf2f9;
   --text-muted: #9aa7bc;
   --text-subtle: #6e7b91;
 
-  --surface-pill: linear-gradient(180deg, #252c3d 0%, #1c2230 100%);
+  --surface-pill: linear-gradient(180deg, #242b3b 0%, #1c2230 100%);
   --surface-pill-border: rgba(255, 255, 255, 0.09);
-  --surface-pill-shadow:
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.12),
-    inset 0 -1px 2px rgba(0, 0, 0, 0.35),
-    0 8px 20px rgba(0, 0, 0, 0.38),
-    0 2px 4px rgba(0, 0, 0, 0.25);
+  --surface-pill-shadow: 0 3px 10px rgba(0, 0, 0, 0.32);
 
   --sheet-bg: linear-gradient(180deg, #1b2130 0%, #151a26 100%);
-  --sheet-border: rgba(255, 255, 255, 0.07);
-  --sheet-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 18px 42px rgba(0, 0, 0, 0.45),
-    0 3px 8px rgba(0, 0, 0, 0.30);
+  --sheet-border: rgba(255, 255, 255, 0.08);
+  --sheet-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
 
-  --pocket-bg: linear-gradient(180deg, #0f131c 0%, #151b27 100%);
-  --pocket-border: rgba(255, 255, 255, 0.06);
-  --pocket-shadow:
-    inset 0 3px 8px rgba(0, 0, 0, 0.55),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+  --pocket-bg: #10141e;
+  --pocket-border: rgba(255, 255, 255, 0.07);
+  --pocket-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.48);
 
   --accent-blue-from: #4889eb;
   --accent-blue-to: #2a66cc;
   --accent-red-from: #eb574d;
   --accent-red-to: #c7352d;
   --divider: rgba(255, 255, 255, 0.08);
-  --modal-backdrop: rgba(5, 8, 14, 0.72);
+  --modal-backdrop: rgba(4, 7, 13, 0.78);
 }
 
-@layer base {
-  html,
-  body {
-    min-height: 100%;
-    color: var(--text-main);
-    background:
-      radial-gradient(ellipse 90% 55% at 50% -12%, var(--bg-top) 0%, transparent 72%),
-      linear-gradient(165deg, var(--bg-mid) 0%, var(--bg-end) 100%);
-    background-attachment: fixed;
-    -webkit-font-smoothing: antialiased;
+@media (min-width: 640px) {
+  :root {
+    --surface-pill-shadow:
+      inset 0 1.5px 1px rgba(255, 255, 255, 1),
+      0 6px 16px rgba(36, 58, 94, 0.08);
+    --sheet-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      0 14px 32px rgba(36, 58, 94, 0.10);
+  }
+  html.dark {
+    --surface-pill-shadow:
+      inset 0 1px 0.5px rgba(255, 255, 255, 0.12),
+      0 8px 20px rgba(0, 0, 0, 0.36);
+    --sheet-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.08),
+      0 16px 36px rgba(0, 0, 0, 0.44);
   }
 }
 
-/* Tactile Soft-3D Surfaces */
+@layer base {
+  html {
+    min-height: 100%;
+    background-color: var(--bg-mid);
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    min-height: 100dvh;
+    color: var(--text-main);
+    /* Avoid background-attachment: fixed (major Android Chrome scroll-jank trigger!) */
+    background-color: var(--bg-mid);
+    background-image: linear-gradient(170deg, var(--bg-top) 0%, var(--bg-mid) 45%, var(--bg-end) 100%);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  button,
+  a,
+  select,
+  input {
+    touch-action: manipulation;
+  }
+}
+
+/* Tactile Soft-3D Surfaces (GPU-friendly) */
 .soft-pill {
   background: var(--surface-pill);
   border: 1px solid var(--surface-pill-border);
   box-shadow: var(--surface-pill-shadow);
-  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
-}
-
-.soft-pill-interactive:hover {
-  filter: brightness(1.02);
+  transition: transform 0.12s ease;
 }
 
 .soft-pill-interactive:active {
-  transform: translateY(1px) scale(0.985);
+  transform: scale(0.97);
 }
 
 .soft-btn-primary {
   background: linear-gradient(180deg, var(--accent-blue-from) 0%, var(--accent-blue-to) 100%);
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.35),
-    0 8px 18px rgba(36, 94, 192, 0.28);
-  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
-}
-
-.soft-btn-primary:hover {
-  filter: brightness(1.04);
+  box-shadow: 0 4px 12px rgba(36, 94, 192, 0.26);
+  transition: transform 0.12s ease;
 }
 
 .soft-btn-primary:active {
-  transform: translateY(1px) scale(0.985);
+  transform: scale(0.97);
 }
 
 .soft-btn-crimson {
   background: linear-gradient(180deg, var(--accent-red-from) 0%, var(--accent-red-to) 100%);
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.35),
-    0 8px 18px rgba(200, 45, 38, 0.28);
-  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
-}
-
-.soft-btn-crimson:hover {
-  filter: brightness(1.04);
+  box-shadow: 0 4px 12px rgba(200, 45, 38, 0.28);
+  transition: transform 0.12s ease;
 }
 
 .soft-btn-crimson:active {
-  transform: translateY(1px) scale(0.985);
+  transform: scale(0.97);
 }
 
 .binder-sheet {
@@ -171,22 +173,25 @@ html.dark {
   border-color: var(--accent-blue-from);
 }
 
+/* Smooth offscreen row virtualization on long mobile collections */
+.card-row-opt {
+  content-visibility: auto;
+  contain-intrinsic-size: 88px;
+}
+
 /* Translucent Plastic Card Sleeve */
 .card-sleeve {
   position: relative;
   overflow: hidden;
-  border-radius: 11px;
-  box-shadow:
-    0 6px 14px rgba(15, 23, 42, 0.22),
-    0 1.5px 3px rgba(15, 23, 42, 0.12);
-  transition: transform 0.22s cubic-bezier(0.22, 0.61, 0.36, 1), box-shadow 0.22s ease;
+  border-radius: 10px;
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.18);
+  transition: transform 0.16s ease;
 }
 
-.card-sleeve:hover {
-  transform: translateY(-4px) scale(1.025);
-  box-shadow:
-    0 14px 26px rgba(15, 23, 42, 0.28),
-    0 3px 6px rgba(15, 23, 42, 0.16);
+@media (hover: hover) {
+  .card-sleeve:hover {
+    transform: translateY(-3px) scale(1.02);
+  }
 }
 
 .card-sleeve::after {
@@ -195,34 +200,32 @@ html.dark {
   inset: 0;
   background: linear-gradient(
     128deg,
-    rgba(255, 255, 255, 0.28) 0%,
-    rgba(255, 255, 255, 0.05) 30%,
-    transparent 48%,
-    rgba(255, 255, 255, 0.11) 86%,
+    rgba(255, 255, 255, 0.22) 0%,
+    transparent 45%,
+    rgba(255, 255, 255, 0.08) 88%,
     transparent 100%
   );
   pointer-events: none;
   z-index: 2;
 }
 
-/* Physical Angled Album Cover (Pokémon TCG Pocket Shelf feel) */
+/* Physical Angled Album Cover (lightweight transform on mobile, richer 3D on desktop) */
 .physical-binder {
   position: relative;
-  border-radius: 7px 16px 16px 7px;
-  transform: perspective(760px) rotateY(-8deg);
+  border-radius: 6px 14px 14px 6px;
   box-shadow:
-    -8px 12px 24px rgba(15, 23, 42, 0.24),
-    inset 11px 0 12px rgba(0, 0, 0, 0.22),
-    inset 1px 1.5px 1px rgba(255, 255, 255, 0.32);
-  transition: transform 0.24s cubic-bezier(0.22, 0.61, 0.36, 1), box-shadow 0.24s ease;
+    -5px 8px 16px rgba(15, 23, 42, 0.22),
+    inset 9px 0 10px rgba(0, 0, 0, 0.2);
+  transition: transform 0.2s ease;
 }
 
-.physical-binder:hover {
-  transform: perspective(760px) rotateY(-2deg) translateY(-5px);
-  box-shadow:
-    -5px 18px 32px rgba(15, 23, 42, 0.30),
-    inset 11px 0 12px rgba(0, 0, 0, 0.22),
-    inset 1px 1.5px 1px rgba(255, 255, 255, 0.42);
+@media (min-width: 640px) {
+  .physical-binder {
+    transform: perspective(760px) rotateY(-8deg);
+  }
+  .physical-binder:hover {
+    transform: perspective(760px) rotateY(-2deg) translateY(-4px);
+  }
 }
 
 /* Interactive 3D Showroom Tilt */
@@ -233,9 +236,7 @@ html.dark {
 .tilt-card {
   transform-style: preserve-3d;
   transition: transform 0.12s ease-out;
-  box-shadow:
-    0 24px 48px rgba(15, 23, 42, 0.34),
-    0 4px 12px rgba(15, 23, 42, 0.18);
+  box-shadow: 0 16px 34px rgba(15, 23, 42, 0.30);
 }
 
 .tilt-glare {
@@ -245,19 +246,4 @@ html.dark {
   pointer-events: none;
   mix-blend-mode: soft-light;
   transition: opacity 0.2s ease;
-}
-
-/* Quiet scrollbar */
-::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.35);
-  border-radius: 999px;
 }

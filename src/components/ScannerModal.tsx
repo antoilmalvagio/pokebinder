@@ -418,7 +418,7 @@ export function ScannerModal({
       } finally {
         scanningBusyRef.current = false;
       }
-    }, 300);
+    }, 360);
 
     return () => window.clearInterval(timer);
   }, [inputMode, cameraReady, dbReady, sheetMode, getVideoGuideCrop, captureCurrentVideoFrame]);
@@ -607,9 +607,12 @@ export function ScannerModal({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col">
+    <div className="fixed inset-0 h-[100dvh] z-50 bg-slate-950 text-white flex flex-col">
       {/* Top Minimal Scanner Bar */}
-      <div className="px-4 py-3 flex items-center justify-between gap-2 bg-slate-950/90 backdrop-blur-md z-20 border-b border-white/10">
+      <div
+        className="px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 bg-slate-950 z-20 border-b border-white/10"
+        style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}
+      >
         <div className="bg-white/10 p-1 rounded-full inline-flex items-center gap-1">
           <button
             type="button"
@@ -787,24 +790,25 @@ export function ScannerModal({
 
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute bottom-5 inset-x-0 flex justify-center gap-2.5 px-4"
+                className="absolute inset-x-0 flex justify-center gap-2 px-4"
+                style={{ bottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}
               >
                 <button
                   type="button"
                   disabled={!dbReady}
                   onClick={handleManualShowOptions}
-                  className="px-5 py-2.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-xs font-bold transition disabled:opacity-40"
+                  className="px-4 py-2.5 rounded-full bg-black/70 border border-white/20 text-xs font-bold disabled:opacity-40"
                 >
-                  Mostra opzioni ora
+                  Mostra opzioni
                 </button>
                 <button
                   type="button"
                   onClick={startCamera}
-                  className="px-4 py-2.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-xs font-bold inline-flex items-center gap-1.5"
+                  className="px-4 py-2.5 rounded-full bg-black/70 border border-white/20 text-xs font-bold inline-flex items-center gap-1.5"
                   title="Riavvia messa a fuoco fotocamera"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Rimetti a fuoco</span>
+                  <span>Fuoco</span>
                 </button>
               </div>
             </>
@@ -896,13 +900,16 @@ export function ScannerModal({
       {sheetMode === 'single' && selectedCard && (
         <div
           className="fixed inset-0 z-30 flex items-end sm:items-center justify-center"
-          style={{ background: 'var(--modal-backdrop)', backdropFilter: 'blur(8px)' }}
+          style={{ background: 'var(--modal-backdrop)' }}
           onClick={resumeNextScan}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="binder-sheet w-full max-w-md rounded-t-3xl sm:rounded-3xl px-5 pt-3 pb-6 space-y-4 max-h-[94vh] overflow-y-auto shadow-2xl"
-            style={{ color: 'var(--text-main)' }}
+            className="binder-sheet w-full max-w-md rounded-t-3xl sm:rounded-3xl px-4 sm:px-5 pt-3 space-y-3 max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl"
+            style={{
+              color: 'var(--text-main)',
+              paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))',
+            }}
           >
             {/* Drag Handle */}
             <div className="w-10 h-1 rounded-full mx-auto opacity-30" style={{ background: 'var(--text-muted)' }} />
@@ -935,7 +942,7 @@ export function ScannerModal({
                 }}
                 className="pocket-recess p-2 rounded-2xl cursor-pointer"
               >
-                <div className="card-sleeve w-48 sm:w-52 aspect-[5/7] relative bg-black/10">
+                <div className="card-sleeve w-36 sm:w-52 aspect-[5/7] relative bg-black/10">
                   <img
                     src={
                       showCapturedPhoto && capturedPreviewUrl
@@ -1197,13 +1204,16 @@ export function ScannerModal({
       {sheetMode === 'options' && (
         <div
           className="fixed inset-0 z-30 flex items-end sm:items-center justify-center"
-          style={{ background: 'var(--modal-backdrop)', backdropFilter: 'blur(8px)' }}
+          style={{ background: 'var(--modal-backdrop)' }}
           onClick={resumeNextScan}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="binder-sheet w-full max-w-lg rounded-t-3xl sm:rounded-3xl px-5 pt-3 pb-6 space-y-4 max-h-[92vh] flex flex-col shadow-2xl"
-            style={{ color: 'var(--text-main)' }}
+            className="binder-sheet w-full max-w-lg rounded-t-3xl sm:rounded-3xl px-4 sm:px-5 pt-3 space-y-3.5 max-h-[90dvh] flex flex-col shadow-2xl"
+            style={{
+              color: 'var(--text-main)',
+              paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))',
+            }}
           >
             <div className="w-10 h-1 rounded-full mx-auto shrink-0 opacity-30" style={{ background: 'var(--text-muted)' }} />
 

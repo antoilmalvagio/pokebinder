@@ -207,14 +207,15 @@ export function AlbumShelf({
       {/* Create / Edit Album Modal */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: 'var(--modal-backdrop)', backdropFilter: 'blur(6px)' }}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          style={{ background: 'var(--modal-backdrop)' }}
           onClick={() => setModalOpen(false)}
         >
           <form
             onSubmit={handleSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="binder-sheet w-full max-w-md rounded-3xl p-6 space-y-4"
+            className="binder-sheet w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 space-y-4"
+            style={{ paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))' }}
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-extrabold">

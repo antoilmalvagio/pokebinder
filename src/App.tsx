@@ -418,7 +418,10 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col pb-24">
+    <div
+      className="min-h-[100dvh] flex flex-col"
+      style={{ paddingBottom: 'calc(5.25rem + env(safe-area-inset-bottom))' }}
+    >
       <TopBar
         totalValue={totalValue}
         cardCount={cards.length}
