@@ -3,13 +3,19 @@ import {
   Camera,
   ChevronLeft,
   ChevronRight,
+  Grid3X3,
   Image as ImageIcon,
+  List,
   Plus,
   Search,
   Sparkles,
 } from 'lucide-react';
 import type { Album, CardEntry, Currency } from '../types';
-import { formatMoney, getCardUnitPrice, getPrimaryCardImage } from '../utils/format';
+import {
+  formatMoney,
+  getCardUnitPrice,
+  LANGUAGE_LABELS,
+} from '../utils/format';
 
 interface BinderViewProps {
   albums: Album[];
@@ -36,7 +42,10 @@ export function BinderView({
 }: BinderViewProps) {
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<'recent' | 'valueDesc' | 'nameAsc'>('recent');
-  const [preferOfficial, setPreferOfficial] = useState(false);
+  // Digitalized Collection List (like PullVue Screenshot 2) vs Physical 3x3 Binder!
+  const [viewLayout, setViewLayout] = useState<'list' | 'binder'>('list');
+  // Default to crisp official digitalized card preview (with 1-tap toggle to real captured photos!)
+  const [preferRealPhoto, setPreferRealPhoto] = useState(false);
   const [page, setPage] = useState(0);
   const [seeding, setSeeding] = useState(false);
 
@@ -67,11 +76,17 @@ export function BinderView({
   const safePage = Math.min(page, totalPages - 1);
   const pageCards = albumCards.slice(safePage * CARDS_PER_PAGE, (safePage + 1) * CARDS_PER_PAGE);
 
-  // Fill remaining slots up to 9 pockets for the authentic 3x3 physical binder sheet
   const slots: Array<CardEntry | null> = [...pageCards];
   while (slots.length < CARDS_PER_PAGE) {
     slots.push(null);
   }
+
+  const getPreviewSrc = (card: CardEntry) => {
+    if (preferRealPhoto) {
+      return card.photoUrl || card.officialImage || '';
+    }
+    return card.officialImage || card.photoUrl || '';
+  };
 
   const handleDemo = async () => {
     setSeeding(true);
@@ -83,10 +98,10 @@ export function BinderView({
   };
 
   return (
-    <section className="space-y-4 sm:space-y-5">
-      {/* Calm Single-Row Binder Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+    <section className="space-y-4">
+      {/* Header Row: Collezione / Album Switcher + Layout Switcher (Lista vs Album 3x3) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 min-w-0">
           <select
             aria-label="Seleziona raccoglitore"
             value={activeAlbum.id}
@@ -94,7 +109,7 @@ export function BinderView({
               onChangeAlbum(e.target.value);
               setPage(0);
             }}
-            className="soft-pill px-3.5 py-2 rounded-full text-sm font-display font-extrabold cursor-pointer focus:outline-none max-w-[240px] truncate"
+            className="soft-pill px-3.5 py-2 rounded-full text-sm font-display font-extrabold cursor-pointer focus:outline-none max-w-[230px] truncate"
             style={{ color: 'var(--text-main)' }}
           >
             {albums.map((a) => (
@@ -103,32 +118,37 @@ export function BinderView({
               </option>
             ))}
           </select>
-
-          <span className="text-xs font-medium hidden sm:inline" style={{ color: 'var(--text-muted)' }}>
-            {albumCards.length} {albumCards.length === 1 ? 'carta' : 'carte'}
-          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Quiet Search */}
-          <div className="relative">
-            <Search
-              className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              style={{ color: 'var(--text-subtle)' }}
-            />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(0);
-              }}
-              placeholder="Cerca carta o set..."
-              className="soft-input pl-8 pr-3 py-1.5 rounded-full text-xs w-40 sm:w-48"
-            />
+        <div className="flex items-center gap-2">
+          {/* Lista Digitalizzata vs Raccoglitore 3x3 */}
+          <div className="soft-pill p-1 rounded-full inline-flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setViewLayout('list')}
+              title="Vista Collezione Digitalizzata"
+              className={`px-2.5 py-1 rounded-full text-xs font-bold inline-flex items-center gap-1 transition ${
+                viewLayout === 'list' ? 'soft-btn-primary' : ''
+              }`}
+              style={viewLayout === 'list' ? undefined : { color: 'var(--text-muted)' }}
+            >
+              <List className="w-3.5 h-3.5" />
+              <span>Lista</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewLayout('binder')}
+              title="Vista Raccoglitore 3×3"
+              className={`px-2.5 py-1 rounded-full text-xs font-bold inline-flex items-center gap-1 transition ${
+                viewLayout === 'binder' ? 'soft-btn-primary' : ''
+              }`}
+              style={viewLayout === 'binder' ? undefined : { color: 'var(--text-muted)' }}
+            >
+              <Grid3X3 className="w-3.5 h-3.5" />
+              <span>Album 3×3</span>
+            </button>
           </div>
 
-          {/* Sort Pill */}
           <select
             aria-label="Ordina carte"
             value={sortBy}
@@ -136,29 +156,27 @@ export function BinderView({
             className="soft-pill px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer focus:outline-none"
             style={{ color: 'var(--text-muted)' }}
           >
-            <option value="recent">Più recenti</option>
-            <option value="valueDesc">Valore decrescente</option>
+            <option value="recent">Recenti</option>
+            <option value="valueDesc">Prezzo ↓</option>
             <option value="nameAsc">Nome A–Z</option>
           </select>
 
-          {/* Real Photo vs Official Card Preview Toggle (always accessible once cards exist) */}
-          {albumCards.length > 0 && (
+          {albumCards.some((c) => Boolean(c.photoUrl)) && (
             <button
               type="button"
-              onClick={() => setPreferOfficial((v) => !v)}
+              onClick={() => setPreferRealPhoto((v) => !v)}
               className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5"
-              style={{ color: 'var(--text-main)' }}
-              title="Alterna tra le anteprime ufficiali HD delle carte e le tue foto scattate"
+              title="Alterna tra carte digitalizzate HD e foto scattate"
             >
-              {preferOfficial ? (
+              {preferRealPhoto ? (
                 <>
-                  <ImageIcon className="w-3.5 h-3.5 text-blue-500" />
-                  <span>Carte HD</span>
+                  <Camera className="w-3.5 h-3.5 text-rose-500" />
+                  <span className="hidden sm:inline">Foto Reali</span>
                 </>
               ) : (
                 <>
-                  <Camera className="w-3.5 h-3.5 text-rose-500" />
-                  <span>Le Tue Foto</span>
+                  <ImageIcon className="w-3.5 h-3.5 text-blue-500" />
+                  <span className="hidden sm:inline">Carte HD</span>
                 </>
               )}
             </button>
@@ -166,7 +184,27 @@ export function BinderView({
         </div>
       </div>
 
-      {/* Empty Album Welcome Experience */}
+      {/* Rounded Search Pill ("Cerca tra le tue carte" — just like Screenshot 2) */}
+      {(albumCards.length > 0 || search) && (
+        <div className="relative">
+          <Search
+            className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+            style={{ color: 'var(--text-subtle)' }}
+          />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(0);
+            }}
+            placeholder="Cerca tra le tue carte"
+            className="soft-input w-full pl-11 pr-4 py-3 rounded-full text-sm"
+          />
+        </div>
+      )}
+
+      {/* Empty State */}
       {albumCards.length === 0 && !search ? (
         <div className="binder-sheet rounded-3xl p-8 sm:p-12 text-center space-y-5">
           <div className="w-20 h-20 mx-auto rounded-3xl overflow-hidden soft-pill p-1">
@@ -178,11 +216,11 @@ export function BinderView({
           </div>
           <div className="max-w-md mx-auto space-y-1.5">
             <h2 className="font-display text-xl font-extrabold">
-              Il raccoglitore &ldquo;{activeAlbum.name}&rdquo; è pronto
+              Inquadra una carta per iniziare
             </h2>
             <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-              Inquadra una carta con la fotocamera live: ti mostreremo il confronto visivo per
-              confermarla e la vedrai subito nell’album con la sua anteprima e il prezzo Cardmarket.
+              Non serve nemmeno scattare la foto: punta la fotocamera sulla carta, PokéBinder la
+              riconosce da oltre 22.000 carte Pokémon e mostra subito valore e anteprima.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
@@ -192,7 +230,7 @@ export function BinderView({
               className="soft-btn-crimson px-6 py-3 rounded-full text-sm font-bold inline-flex items-center gap-2"
             >
               <Camera className="w-4 h-4" />
-              <span>Apri Scanner Fotocamera</span>
+              <span>Avvia Auto-Scanner</span>
             </button>
 
             <button
@@ -202,14 +240,78 @@ export function BinderView({
               className="soft-pill soft-pill-interactive px-5 py-3 rounded-full text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60"
             >
               <Sparkles className="w-4 h-4 text-amber-500" />
-              <span>{seeding ? 'Caricamento prezzi live...' : 'Prova con 4 carte d’esempio'}</span>
+              <span>{seeding ? 'Caricamento...' : 'Prova con 4 carte d’esempio'}</span>
             </button>
           </div>
         </div>
+      ) : viewLayout === 'list' ? (
+        /* ==================== DIGITALIZED COLLECTION LIST (SCREENSHOT 2 STYLE!) ==================== */
+        <div className="binder-sheet rounded-3xl divide-y overflow-hidden" style={{ borderColor: 'var(--divider)' }}>
+          {albumCards.map((card) => {
+            const imgSrc = getPreviewSrc(card);
+            const unitPrice = getCardUnitPrice(card, currency);
+            const variantShort =
+              card.variant === 'holo'
+                ? 'Holo'
+                : card.variant === 'reverse'
+                  ? 'Reverse'
+                  : card.variant === 'firstEdition'
+                    ? '1ª Ed.'
+                    : 'Normale';
+            const langLabel = LANGUAGE_LABELS[card.language] || card.language;
+
+            return (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => onInspectCard(card)}
+                className="w-full px-4 sm:px-5 py-3.5 flex items-center gap-3.5 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.03] transition"
+                style={{ borderColor: 'var(--divider)' }}
+              >
+                {/* Crisp Miniature Card Preview */}
+                <div className="w-12 h-[68px] rounded-lg overflow-hidden shrink-0 shadow-md bg-black/10 relative">
+                  {imgSrc ? (
+                    <img
+                      src={imgSrc}
+                      alt={card.name}
+                      loading="lazy"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : null}
+                  {card.quantity > 1 && (
+                    <span className="absolute bottom-0.5 right-0.5 px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-black/75 text-white">
+                      ×{card.quantity}
+                    </span>
+                  )}
+                </div>
+
+                {/* 3-Line Clean Metadata Hierarchy */}
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="font-display text-base font-extrabold truncate">{card.name}</div>
+                  <div className="text-xs sm:text-sm truncate" style={{ color: 'var(--text-muted)' }}>
+                    {card.setName}
+                    {card.localId
+                      ? ` · ${card.localId}${card.setTotal ? `/${card.setTotal}` : ''}`
+                      : ''}
+                  </div>
+                  <div className="text-xs truncate" style={{ color: 'var(--text-subtle)' }}>
+                    {variantShort} · {langLabel} · {card.grade || card.condition}
+                  </div>
+                </div>
+
+                {/* Unlocked Right-Aligned Market Price */}
+                <div className="text-right shrink-0 pl-2">
+                  <div className="font-display text-base sm:text-lg font-extrabold tabular-nums">
+                    {formatMoney(unitPrice, currency)}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
       ) : (
-        /* Physical 9-Pocket (3×3) Binder Sheet */
+        /* ==================== PHYSICAL 9-POCKET (3×3) BINDER VIEW ==================== */
         <div className="binder-sheet rounded-3xl p-3 sm:p-5 space-y-4">
-          {/* Subtle Sheet Page Header */}
           <div
             className="flex items-center justify-between px-1 pb-2.5 border-b text-xs"
             style={{ borderColor: 'var(--divider)', color: 'var(--text-muted)' }}
@@ -217,11 +319,10 @@ export function BinderView({
             <span className="font-semibold">
               Foglio {safePage + 1} di {totalPages}
             </span>
-            <span>Tocca una carta per ispezionarla in 3D e confrontare i prezzi</span>
+            <span>Tocca una carta per ispezionarla in 3D</span>
           </div>
 
-          {/* 3x3 Recessed Pocket Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-5">
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-5">
             {slots.map((card, idx) => {
               if (!card) {
                 return (
@@ -231,33 +332,23 @@ export function BinderView({
                     onClick={onOpenScanner}
                     className="group text-left focus:outline-none"
                   >
-                    <div className="pocket-recess rounded-2xl p-2 sm:p-2.5 transition-all">
+                    <div className="pocket-recess rounded-2xl p-1.5 sm:p-2.5">
                       <div
-                        className="aspect-[5/7] rounded-xl border border-dashed flex flex-col items-center justify-center gap-2 transition-colors group-hover:border-blue-400"
-                        style={{
-                          borderColor: 'var(--divider)',
-                          color: 'var(--text-subtle)',
-                        }}
+                        className="aspect-[5/7] rounded-xl border border-dashed flex flex-col items-center justify-center gap-1.5 transition-colors group-hover:border-blue-400"
+                        style={{ borderColor: 'var(--divider)', color: 'var(--text-subtle)' }}
                       >
-                        <div className="soft-pill w-10 h-10 rounded-full flex items-center justify-center group-hover:scale-105 transition-transform">
+                        <div className="soft-pill w-9 h-9 rounded-full flex items-center justify-center">
                           <Plus className="w-4 h-4" />
                         </div>
-                        <span className="text-[11px] font-semibold">Carica foto</span>
+                        <span className="text-[10px] sm:text-[11px] font-semibold">Scansiona</span>
                       </div>
-                    </div>
-                    <div
-                      className="mt-1.5 px-1 text-[11px] text-center"
-                      style={{ color: 'var(--text-subtle)' }}
-                    >
-                      Tasca libera
                     </div>
                   </button>
                 );
               }
 
-              const imgSrc = getPrimaryCardImage(card, preferOfficial);
+              const imgSrc = getPreviewSrc(card);
               const unitPrice = getCardUnitPrice(card, currency);
-              const showingUserPhoto = Boolean(card.photoUrl) && (!preferOfficial || !card.officialImage);
 
               return (
                 <button
@@ -266,57 +357,27 @@ export function BinderView({
                   onClick={() => onInspectCard(card)}
                   className="group text-left focus:outline-none w-full"
                 >
-                  {/* Recessed Plastic Pocket */}
-                  <div className="pocket-recess rounded-2xl p-2 sm:p-2.5">
+                  <div className="pocket-recess rounded-2xl p-1.5 sm:p-2.5">
                     <div className="card-sleeve aspect-[5/7] w-full bg-slate-900/10 dark:bg-black/30 relative">
-                      {imgSrc ? (
+                      {imgSrc && (
                         <img
                           src={imgSrc}
-                          alt={`${card.name} — ${card.setName}`}
+                          alt={card.name}
                           loading="lazy"
                           className="w-full h-full object-cover"
                         />
-                      ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center bg-gradient-to-br from-slate-200 to-slate-300 dark:from-slate-800 dark:to-slate-900">
-                          <span className="font-display font-bold text-sm">{card.name}</span>
-                          <span className="text-[11px] opacity-70 mt-1">{card.setName}</span>
-                        </div>
                       )}
-
-                      {/* Quiet Real-Photo Indicator Dot */}
-                      {showingUserPhoto && (
-                        <span
-                          title="La tua foto reale"
-                          className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/55 text-white backdrop-blur-sm inline-flex items-center gap-1"
-                        >
-                          <Camera className="w-2.5 h-2.5" />
-                          Foto
-                        </span>
-                      )}
-
-                      {/* Quantity pill when > 1 */}
-                      {card.quantity > 1 && (
-                        <span className="absolute top-2 right-2 z-10 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-black/65 text-white backdrop-blur-sm">
-                          ×{card.quantity}
+                      {card.grade && (
+                        <span className="absolute top-1.5 left-1.5 z-10 px-1.5 py-0.5 rounded-md text-[9px] font-mono font-bold bg-amber-400 text-slate-950 shadow">
+                          {card.grade}
                         </span>
                       )}
                     </div>
                   </div>
-
-                  {/* Calm Caption Beneath the Pocket (never covers artwork) */}
-                  <div className="mt-2 px-1 flex items-baseline justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-bold truncate">{card.name}</div>
-                      <div
-                        className="text-[11px] truncate"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        {card.setName}
-                        {card.localId ? ` · #${card.localId}` : ''}
-                      </div>
-                    </div>
+                  <div className="mt-1.5 px-0.5 flex items-baseline justify-between gap-1">
+                    <span className="text-[11px] sm:text-xs font-bold truncate">{card.name}</span>
                     <span
-                      className="text-xs sm:text-sm font-extrabold tabular-nums shrink-0"
+                      className="text-[11px] sm:text-xs font-extrabold tabular-nums shrink-0"
                       style={{ color: 'var(--accent-blue-from)' }}
                     >
                       {formatMoney(unitPrice, currency)}
@@ -327,7 +388,6 @@ export function BinderView({
             })}
           </div>
 
-          {/* Page Navigation Controls */}
           {totalPages > 1 && (
             <div className="flex items-center justify-center gap-3 pt-2">
               <button
@@ -335,21 +395,17 @@ export function BinderView({
                 disabled={safePage === 0}
                 onClick={() => setPage((p) => Math.max(0, p - 1))}
                 className="soft-pill soft-pill-interactive w-9 h-9 rounded-full flex items-center justify-center disabled:opacity-40"
-                aria-label="Pagina precedente"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-
               <span className="font-mono text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
                 {safePage + 1} / {totalPages}
               </span>
-
               <button
                 type="button"
                 disabled={safePage >= totalPages - 1}
                 onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
                 className="soft-pill soft-pill-interactive w-9 h-9 rounded-full flex items-center justify-center disabled:opacity-40"
-                aria-label="Pagina successiva"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>

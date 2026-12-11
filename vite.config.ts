@@ -11,7 +11,7 @@ function pwaServiceWorker(): Plugin {
       const swTemplatePath = path.resolve(__dirname, 'pwa/sw.js');
       if (!fs.existsSync(swTemplatePath)) return;
 
-      const assets: string[] = [];
+      const assets: string[] = ['/card-visual-db.bin', '/card-visual-meta.json'];
       for (const fileName of Object.keys(bundle)) {
         if (fileName.startsWith('assets/')) {
           assets.push('/' + fileName);

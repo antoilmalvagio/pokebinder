@@ -52,6 +52,8 @@ export interface CardEntry {
   language: CardLanguage;
   variant: CardVariant;
   condition: CardCondition;
+  grade?: string;
+  wishlist?: boolean;
   quantity: number;
   purchasePrice: number | null;
   notes: string;

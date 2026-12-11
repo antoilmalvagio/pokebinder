@@ -222,6 +222,7 @@ export const api = {
       language: (String(formData.get('language') || state.settings.language) as CardLanguage) || 'it',
       variant,
       condition: (String(formData.get('condition') || 'NM') as CardCondition) || 'NM',
+      grade: String(formData.get('grade') || '').trim() || undefined,
       quantity: Math.max(1, Number(formData.get('quantity')) || 1),
       purchasePrice: rawPurchase !== '' ? Number(rawPurchase) : null,
       notes: String(formData.get('notes') || '').trim(),
@@ -289,6 +290,20 @@ export const api = {
     state.cards = state.cards.filter((c) => c.id !== id);
     await saveBrowserState(state);
     return { ok: true };
+  },
+
+  getTcgCard: async (tcgdexId: string, lang: CardLanguage = 'it'): Promise<TcgSearchResult | null> => {
+    const mode = await detectMode();
+    if (mode === 'server') {
+      try {
+        const r = await fetch(`/api/tcg/card/${encodeURIComponent(lang)}/${encodeURIComponent(tcgdexId)}`);
+        if (!r.ok) return null;
+        return (await r.json()) as TcgSearchResult;
+      } catch {
+        return null;
+      }
+    }
+    return getClientCardDetail(tcgdexId, lang);
   },
 
   searchTcg: async (params: {

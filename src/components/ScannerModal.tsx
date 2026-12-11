@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Award,
   Camera,
   Check,
   Flashlight,
   Images,
   Loader2,
+  PlusCircle,
   RefreshCw,
-  RotateCcw,
   Search,
-  Sparkles,
+  Share2,
   SwitchCamera,
   Upload,
   X,
@@ -19,11 +20,17 @@ import type {
   CardCondition,
   CardEntry,
   CardLanguage,
+  CardPricing,
   CardVariant,
   Currency,
+  TcgSearchResult,
 } from '../types';
 import { CONDITION_LABELS, formatMoney, LANGUAGE_LABELS, VARIANT_LABELS } from '../utils/format';
-import { rankCandidatesVisually, type RankedSearchResult } from '../utils/visualMatch';
+import {
+  matchCardRegion,
+  preloadVisualDatabase,
+  type VisualMatchCandidate,
+} from '../utils/liveVisualIndex';
 
 interface ScannerModalProps {
   albums: Album[];
@@ -36,14 +43,27 @@ interface ScannerModalProps {
 }
 
 type InputMode = 'camera' | 'gallery';
-type ScanStage = 'capture' | 'analyzing' | 'confirm';
+type SheetMode = 'none' | 'single' | 'options';
+
+const GRADE_OPTIONS = [
+  '',
+  'PSA 10',
+  'PSA 9',
+  'PSA 8',
+  'BGS 10',
+  'BGS 9.5',
+  'BGS 9',
+  'CGC 10',
+  'GRAAD 10',
+  'GRAAD 9.5',
+  'GRAAD 9',
+];
 
 export function ScannerModal({
   albums,
   defaultAlbumId,
   defaultLanguage,
   currency,
-  hasGeminiKey,
   onClose,
   onCardAdded,
 }: ScannerModalProps) {
@@ -53,53 +73,95 @@ export function ScannerModal({
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [inputMode, setInputMode] = useState<InputMode>('camera');
-  const [stage, setStage] = useState<ScanStage>('capture');
+  const scanningBusyRef = useRef(false);
+  const streakRef = useRef<{ id: string; count: number; uncertainFrames: number }>({
+    id: '',
+    count: 0,
+    uncertainFrames: 0,
+  });
 
-  // Live camera state
+  const [inputMode, setInputMode] = useState<InputMode>('camera');
+  const [sheetMode, setSheetMode] = useState<SheetMode>('none');
+
+  // Visual database loading state
+  const [dbReady, setDbReady] = useState(false);
+  const [dbError, setDbError] = useState('');
+
+  // Camera state
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  const [liveHint, setLiveHint] = useState('Inquadra una carta Pokémon...');
+  const [cardDetectedInFrame, setCardDetectedInFrame] = useState(false);
 
-  // Captured photo & recognition state
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
-  const [photoPreviewUrl, setPhotoPreviewUrl] = useState('');
-  const [statusMessage, setStatusMessage] = useState('');
-  const [engineBadge, setEngineBadge] = useState('');
+  // Captured frame & recognized candidates
+  const [capturedFile, setCapturedFile] = useState<File | null>(null);
+  const [capturedPreviewUrl, setCapturedPreviewUrl] = useState('');
+  const [showCapturedPhoto, setShowCapturedPhoto] = useState(false);
 
+  const [candidates, setCandidates] = useState<VisualMatchCandidate[]>([]);
+  const [selectedCard, setSelectedCard] = useState<VisualMatchCandidate | null>(null);
+  const [liveDetail, setLiveDetail] = useState<TcgSearchResult | null>(null);
+  const [loadingPrice, setLoadingPrice] = useState(false);
+
+  // Manual search inside "Non è questa carta?" options sheet
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchNumber, setSearchNumber] = useState('');
-  const [searchLang, setSearchLang] = useState<CardLanguage>(defaultLanguage);
-  const [searching, setSearching] = useState(false);
-  const [matches, setMatches] = useState<RankedSearchResult[]>([]);
-  const [selectedMatch, setSelectedMatch] = useState<RankedSearchResult | null>(null);
-  const [showAlternatives, setShowAlternatives] = useState(false);
+  const [searchingCatalog, setSearchingCatalog] = useState(false);
 
-  // Editable details before confirming
-  const [manualName, setManualName] = useState('');
-  const [manualSet, setManualSet] = useState('');
-  const [manualLocalId, setManualLocalId] = useState('');
+  // Quick customization before adding
   const [albumId, setAlbumId] = useState(defaultAlbumId);
-  const [variant, setVariant] = useState<CardVariant>('normal');
+  const [language, setLanguage] = useState<CardLanguage>(defaultLanguage);
+  const [variant, setVariant] = useState<CardVariant>('holo');
   const [condition, setCondition] = useState<CardCondition>('NM');
-  const [quantity, setQuantity] = useState(1);
-  const [purchasePrice, setPurchasePrice] = useState('');
+  const [grade, setGrade] = useState('');
+  const [showGradingPicker, setShowGradingPicker] = useState(false);
 
   const [saving, setSaving] = useState(false);
+  const [addedToast, setAddedToast] = useState('');
   const [addedCount, setAddedCount] = useState(0);
-  const [lastAddedToast, setLastAddedToast] = useState('');
-  const [error, setError] = useState('');
 
-  // Pre-warm local OCR worker silently while the user aims the camera
+  // 1. Preload the 22,131-card visual index immediately
   useEffect(() => {
-    if (!hasGeminiKey) {
-      import('../utils/ocr')
-        .then((mod) => mod.prewarmOcrWorker())
-        .catch(() => undefined);
+    let cancelled = false;
+    preloadVisualDatabase()
+      .then(() => {
+        if (!cancelled) setDbReady(true);
+      })
+      .catch((err) => {
+        if (!cancelled) setDbError(err instanceof Error ? err.message : 'Errore caricamento database visivo');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 2. Fetch live Cardmarket EUR / TCGplayer USD details whenever selectedCard changes
+  useEffect(() => {
+    if (!selectedCard) {
+      setLiveDetail(null);
+      return;
     }
-  }, [hasGeminiKey]);
+    let cancelled = false;
+    setLoadingPrice(true);
+    api
+      .getTcgCard(selectedCard.tcgdexId, language)
+      .then((detail) => {
+        if (cancelled) return;
+        setLiveDetail(detail);
+        if (detail?.variants) {
+          if (detail.variants.holo && !detail.variants.normal) setVariant('holo');
+          else if (detail.variants.normal && !detail.variants.holo) setVariant('normal');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPrice(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCard, language]);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -118,10 +180,8 @@ export function ScannerModal({
     stopCamera();
     setCameraError('');
 
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setCameraError(
-        'Fotocamera live non supportata da questo browser o contesto non HTTPS. Usa "Galleria" qui sopra.'
-      );
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Fotocamera non disponibile su questo browser. Usa "Galleria" in alto.');
       return;
     }
 
@@ -134,189 +194,47 @@ export function ScannerModal({
         },
         audio: false,
       });
-
       streamRef.current = stream;
-      const video = videoRef.current;
-      if (video) {
-        video.srcObject = stream;
-        await video.play().catch(() => undefined);
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => undefined);
       }
-
       const track = stream.getVideoTracks()[0];
       const caps = track?.getCapabilities?.() as MediaTrackCapabilities & { torch?: boolean };
       setTorchSupported(Boolean(caps?.torch));
       setCameraReady(true);
     } catch (err) {
-      const msg = err instanceof Error ? err.name : '';
-      if (msg === 'NotAllowedError' || msg === 'PermissionDeniedError') {
-        setCameraError(
-          'Permesso fotocamera negato. Abilitalo dalle impostazioni del browser oppure usa "Galleria".'
-        );
-      } else if (msg === 'NotFoundError' || msg === 'DevicesNotFoundError') {
-        setCameraError('Nessuna fotocamera trovata su questo dispositivo. Puoi caricare una foto dalla Galleria.');
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setCameraError('Permesso fotocamera negato. Concedi l’accesso al browser o carica dalla Galleria.');
       } else {
-        setCameraError('Impossibile avviare la fotocamera live. Prova a ricaricare o carica dalla Galleria.');
+        setCameraError('Fotocamera non trovata. Puoi caricare una foto dalla Galleria.');
       }
     }
   }, [facingMode, stopCamera]);
 
   useEffect(() => {
-    if (inputMode === 'camera' && stage === 'capture') {
+    if (inputMode === 'camera') {
       startCamera();
     } else {
       stopCamera();
     }
     return () => stopCamera();
-  }, [inputMode, stage, startCamera, stopCamera]);
+  }, [inputMode, startCamera, stopCamera]);
 
   useEffect(() => {
     return () => {
-      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+      if (capturedPreviewUrl) URL.revokeObjectURL(capturedPreviewUrl);
     };
-  }, [photoPreviewUrl]);
+  }, [capturedPreviewUrl]);
 
-  const toggleTorch = async () => {
-    const track = streamRef.current?.getVideoTracks()[0];
-    if (!track) return;
-    try {
-      const next = !torchOn;
-      await track.applyConstraints({
-        advanced: [{ torch: next } as MediaTrackConstraintSet],
-      });
-      setTorchOn(next);
-    } catch {
-      // Torch unsupported on this hardware
-    }
-  };
-
-  const applyCandidate = (item: RankedSearchResult) => {
-    setSelectedMatch(item);
-    setManualName(item.name);
-    setManualSet(item.setName);
-    setManualLocalId(item.localId);
-    if (item.variants?.holo && !item.variants?.normal) {
-      setVariant('holo');
-    }
-  };
-
-  const runSearchAndVisualRank = async (
-    q: string,
-    num: string,
-    lang: CardLanguage,
-    previewUrlForVisualRank: string
-  ): Promise<RankedSearchResult[]> => {
-    if (!q.trim() && !num.trim()) return [];
-    setSearching(true);
-    setError('');
-    try {
-      const res = await api.searchTcg({ q: q.trim(), localId: num.trim(), lang });
-      let list: RankedSearchResult[] = res.results;
-
-      if (previewUrlForVisualRank && list.length > 1) {
-        setStatusMessage('Confronto visivo dell’artwork (RGB pHash)...');
-        list = await rankCandidatesVisually(previewUrlForVisualRank, list);
-      }
-
-      setMatches(list);
-      if (list.length > 0) {
-        applyCandidate(list[0]);
-      } else {
-        setSelectedMatch(null);
-      }
-      return list;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Errore ricerca su TCGdex');
-      return [];
-    } finally {
-      setSearching(false);
-    }
-  };
-
-  const processCapturedFile = async (file: File) => {
-    if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
-    const nextUrl = URL.createObjectURL(file);
-    setPhotoFile(file);
-    setPhotoPreviewUrl(nextUrl);
-    setError('');
-    setShowAlternatives(false);
-    setMatches([]);
-    setSelectedMatch(null);
-    setStage('analyzing');
-
-    try {
-      // Engine 1: Gemini Vision (if configured in settings)
-      if (hasGeminiKey) {
-        setStatusMessage('Riconoscimento carta con Gemini Vision...');
-        const aiRes = await api.recognizePhoto(file, searchLang);
-        if (aiRes.engine === 'gemini-vision' && aiRes.extracted) {
-          const ex = aiRes.extracted;
-          if (ex.name) {
-            setSearchQuery(ex.name);
-            setManualName(ex.name);
-          }
-          if (ex.localId) {
-            setSearchNumber(String(ex.localId));
-            setManualLocalId(String(ex.localId));
-          }
-          if (ex.setName) setManualSet(ex.setName);
-          if (ex.language) setSearchLang(ex.language);
-          if (ex.variant) setVariant(ex.variant);
-          if (ex.estimatedCondition) setCondition(ex.estimatedCondition);
-
-          let ranked: RankedSearchResult[] = aiRes.matches || [];
-          if (ranked.length > 1) {
-            setStatusMessage('Confronto visivo delle edizioni...');
-            ranked = await rankCandidatesVisually(nextUrl, ranked);
-          }
-          setMatches(ranked);
-          if (ranked.length > 0) applyCandidate(ranked[0]);
-          setEngineBadge('AI Vision + Match Visivo');
-          setStage('confirm');
-          return;
-        }
-      }
-
-      // Engine 2: Open-source 3-Zone OCR + RGB Perceptual Hash Visual Matching
-      setStatusMessage('Lettura nome e numero edizione...');
-      const { runLocalCardOcr } = await import('../utils/ocr');
-      const ocr = await runLocalCardOcr(file, (msg) => setStatusMessage(msg));
-
-      setSearchQuery(ocr.guessedName);
-      setSearchNumber(ocr.guessedNumber);
-      setManualName(ocr.guessedName);
-      setManualLocalId(ocr.guessedNumber);
-
-      if (ocr.guessedName || ocr.guessedNumber) {
-        setStatusMessage('Ricerca edizioni e prezzi su TCGdex...');
-        const found = await runSearchAndVisualRank(ocr.guessedName, ocr.guessedNumber, searchLang, nextUrl);
-        setEngineBadge(found.length > 0 ? 'OCR + RGB pHash Open-Source' : 'OCR Locale');
-        if (found.length === 0) {
-          setShowAlternatives(true);
-        }
-      } else {
-        setEngineBadge('Foto acquisita — cerca per nome');
-        setShowAlternatives(true);
-      }
-
-      setStage('confirm');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Errore analisi della foto');
-      setShowAlternatives(true);
-      setStage('confirm');
-    }
-  };
-
-  /**
-   * Captures the exact 5:7 card area aligned inside the live viewfinder guide,
-   * accounting accurately for video object-cover scaling so the saved card photo
-   * has clean card borders without desk clutter!
-   */
-  const handleShutterCapture = async () => {
+  /** Compute guide rectangle mapped to video pixel coordinates */
+  const getVideoGuideCrop = useCallback((paddingRatio = 0) => {
     const video = videoRef.current;
     const container = frameContainerRef.current;
     const guide = guideBoxRef.current;
     if (!video || !container || !guide || video.videoWidth === 0 || video.videoHeight === 0) {
-      return;
+      return null;
     }
 
     const vW = video.videoWidth;
@@ -324,722 +242,821 @@ export function ScannerModal({
     const cRect = container.getBoundingClientRect();
     const gRect = guide.getBoundingClientRect();
 
-    // Calculate how object-cover maps video pixels onto the container
     const scale = Math.max(cRect.width / vW, cRect.height / vH);
     const renderedW = vW * scale;
     const renderedH = vH * scale;
     const offsetX = (renderedW - cRect.width) / 2;
     const offsetY = (renderedH - cRect.height) / 2;
 
-    const cropX = Math.max(0, (gRect.left - cRect.left + offsetX) / scale);
-    const cropY = Math.max(0, (gRect.top - cRect.top + offsetY) / scale);
-    const cropW = Math.min(vW - cropX, gRect.width / scale);
-    const cropH = Math.min(vH - cropY, gRect.height / scale);
+    let x = (gRect.left - cRect.left + offsetX) / scale;
+    let y = (gRect.top - cRect.top + offsetY) / scale;
+    let w = gRect.width / scale;
+    let h = gRect.height / scale;
 
-    // Output crisp standard 5:7 trading card photo (750 x 1050)
-    const outCanvas = document.createElement('canvas');
-    outCanvas.width = 750;
-    outCanvas.height = 1050;
-    const ctx = outCanvas.getContext('2d');
+    if (paddingRatio > 0) {
+      const padX = w * paddingRatio;
+      const padY = h * paddingRatio;
+      x -= padX;
+      y -= padY;
+      w += padX * 2;
+      h += padY * 2;
+    }
+
+    x = Math.max(0, x);
+    y = Math.max(0, y);
+    w = Math.min(vW - x, w);
+    h = Math.min(vH - y, h);
+    return { video, x, y, w, h };
+  }, []);
+
+  /** Silently freezes the current 5:7 video crop as a File so user also keeps their real photo */
+  const captureCurrentVideoFrame = useCallback(async () => {
+    const crop = getVideoGuideCrop(0);
+    if (!crop) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 700;
+    canvas.height = 980;
+    const ctx = canvas.getContext('2d');
     if (!ctx) return;
-
-    ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, outCanvas.width, outCanvas.height);
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      outCanvas.toBlob(resolve, 'image/jpeg', 0.92)
-    );
+    ctx.drawImage(crop.video, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.9));
     if (!blob) return;
+    const file = new File([blob], `scan-${Date.now()}.jpg`, { type: 'image/jpeg' });
+    setCapturedFile(file);
+    setCapturedPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(file);
+    });
+  }, [getVideoGuideCrop]);
 
-    const file = new File([blob], `pokebinder-scan-${Date.now()}.jpg`, { type: 'image/jpeg' });
-    await processCapturedFile(file);
-  };
-
-  const resetForNextScan = () => {
-    if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
-    setPhotoFile(null);
-    setPhotoPreviewUrl('');
-    setMatches([]);
-    setSelectedMatch(null);
-    setSearchQuery('');
-    setSearchNumber('');
-    setManualName('');
-    setManualSet('');
-    setManualLocalId('');
-    setPurchasePrice('');
-    setQuantity(1);
-    setShowAlternatives(false);
-    setError('');
-    setStage('capture');
-  };
-
-  const handleConfirmSave = async (keepScanning: boolean) => {
-    const finalName = (selectedMatch?.name || manualName || searchQuery).trim();
-    if (!finalName) {
-      setError('Seleziona una carta riconosciuta o scrivi il nome prima di confermare.');
-      setShowAlternatives(true);
+  // 3. CONTINUOUS ZERO-CLICK LIVE AUTO-SCANNER LOOP (~4 scans/sec when sheet is closed!)
+  useEffect(() => {
+    if (inputMode !== 'camera' || !cameraReady || !dbReady || sheetMode !== 'none') {
       return;
     }
 
-    setSaving(true);
-    setError('');
+    const timer = window.setInterval(async () => {
+      if (scanningBusyRef.current) return;
+      const crop = getVideoGuideCrop(0.1);
+      if (!crop) return;
+
+      scanningBusyRef.current = true;
+      try {
+        const res = await matchCardRegion(crop.video, crop.x, crop.y, crop.w, crop.h, true);
+
+        if (!res.hasCard || !res.topMatch) {
+          setCardDetectedInFrame(false);
+          setLiveHint('Inquadra una carta Pokémon nella cornice...');
+          streakRef.current = { id: '', count: 0, uncertainFrames: 0 };
+          return;
+        }
+
+        setCardDetectedInFrame(true);
+
+        // High-confidence path: lock onto exact card after 2 consistent frames (~0.5s)!
+        if (res.confident) {
+          if (streakRef.current.id === res.topMatch.tcgdexId) {
+            streakRef.current.count += 1;
+          } else {
+            streakRef.current = { id: res.topMatch.tcgdexId, count: 1, uncertainFrames: 0 };
+          }
+
+          setLiveHint(`Riconoscimento: ${res.topMatch.name}...`);
+
+          if (streakRef.current.count >= 2) {
+            await captureCurrentVideoFrame();
+            setCandidates(res.candidates);
+            setSelectedCard(res.topMatch);
+            setShowCapturedPhoto(false);
+            setSheetMode('single');
+            streakRef.current = { id: '', count: 0, uncertainFrames: 0 };
+          }
+          return;
+        }
+
+        // Uncertain path: card is clearly in frame, multiple visually close candidates
+        if (res.topMatch.score >= 69.0) {
+          streakRef.current.uncertainFrames += 1;
+          setLiveHint('Carta rilevata — messa a fuoco opzioni...');
+
+          if (streakRef.current.uncertainFrames >= 4) {
+            await captureCurrentVideoFrame();
+            setCandidates(res.candidates);
+            setSelectedCard(res.topMatch);
+            setSheetMode('options');
+            streakRef.current = { id: '', count: 0, uncertainFrames: 0 };
+          }
+        } else {
+          setLiveHint('Avvicina leggermente la carta alla cornice...');
+          streakRef.current.uncertainFrames = Math.max(0, streakRef.current.uncertainFrames - 1);
+        }
+      } catch {
+        // Ignore transient frame read errors
+      } finally {
+        scanningBusyRef.current = false;
+      }
+    }, 260);
+
+    return () => window.clearInterval(timer);
+  }, [inputMode, cameraReady, dbReady, sheetMode, getVideoGuideCrop, captureCurrentVideoFrame]);
+
+  /** Manual instant trigger ("Mostra opzioni ora") in case user doesn't want to wait 1s */
+  const handleManualShowOptions = async () => {
+    const crop = getVideoGuideCrop(0.1);
+    if (!crop || !dbReady) return;
+    await captureCurrentVideoFrame();
+    const res = await matchCardRegion(crop.video, crop.x, crop.y, crop.w, crop.h, false);
+    setCandidates(res.candidates);
+    setSelectedCard(res.topMatch);
+    setSheetMode(res.confident && res.topMatch ? 'single' : 'options');
+  };
+
+  /** Gallery uploaded photo -> instant 22,131-card visual match */
+  const handleGalleryFile = async (file: File) => {
+    if (!file.type.startsWith('image/')) return;
+    const url = URL.createObjectURL(file);
+    setCapturedFile(file);
+    setCapturedPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return url;
+    });
+
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = url;
+    });
+
+    const res = await matchCardRegion(img, 0, 0, img.naturalWidth, img.naturalHeight, false);
+    setCandidates(res.candidates);
+    setSelectedCard(res.topMatch);
+    setShowCapturedPhoto(false);
+    setSheetMode(res.confident && res.topMatch ? 'single' : 'options');
+  };
+
+  const handleManualCatalogSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchQuery.trim()) return;
+    setSearchingCatalog(true);
     try {
+      const res = await api.searchTcg({ q: searchQuery.trim(), lang: language });
+      const mapped: VisualMatchCandidate[] = res.results.map((r) => ({
+        tcgdexId: r.tcgdexId,
+        name: r.name,
+        setName: r.setName,
+        localId: r.localId,
+        officialImage: r.officialImage,
+        officialThumb: r.officialThumb || r.officialImage,
+        fallbackImage: r.officialImage,
+        fallbackThumb: r.officialThumb || r.officialImage,
+        score: 100,
+      }));
+      if (mapped.length > 0) {
+        setCandidates(mapped);
+      }
+    } finally {
+      setSearchingCatalog(false);
+    }
+  };
+
+  const resumeNextScan = () => {
+    setSheetMode('none');
+    setShowGradingPicker(false);
+    setGrade('');
+    setSearchQuery('');
+    streakRef.current = { id: '', count: 0, uncertainFrames: 0 };
+  };
+
+  const handleAddToCollection = async () => {
+    if (!selectedCard) return;
+    setSaving(true);
+    try {
+      const pricing: CardPricing = liveDetail?.pricing || {
+        eur: null,
+        usd: null,
+        cardmarket: null,
+        tcgplayer: null,
+      };
+
       const fd = new FormData();
-      if (photoFile) fd.append('photo', photoFile);
+      if (capturedFile) fd.append('photo', capturedFile);
       fd.append('albumId', albumId);
-      fd.append('name', finalName);
-      fd.append('setName', selectedMatch?.setName || manualSet || 'Edizione personalizzata');
-      fd.append('setId', selectedMatch?.setId || '');
-      fd.append('tcgdexId', selectedMatch?.tcgdexId || '');
-      fd.append('localId', selectedMatch?.localId || manualLocalId || searchNumber || '');
-      if (selectedMatch?.setTotal) fd.append('setTotal', String(selectedMatch.setTotal));
-      fd.append('rarity', selectedMatch?.rarity || '');
-      fd.append('types', JSON.stringify(selectedMatch?.types || []));
-      fd.append('officialImage', selectedMatch?.officialImage || '');
-      if (selectedMatch?.pricing) fd.append('pricing', JSON.stringify(selectedMatch.pricing));
-      fd.append('language', searchLang);
+      fd.append('tcgdexId', selectedCard.tcgdexId);
+      fd.append('name', liveDetail?.name || selectedCard.name);
+      fd.append('setName', liveDetail?.setName || selectedCard.setName);
+      fd.append('setId', liveDetail?.setId || '');
+      fd.append('localId', liveDetail?.localId || selectedCard.localId);
+      if (liveDetail?.setTotal) fd.append('setTotal', String(liveDetail.setTotal));
+      fd.append('rarity', liveDetail?.rarity || '');
+      fd.append('types', JSON.stringify(liveDetail?.types || []));
+      fd.append('officialImage', liveDetail?.officialImage || selectedCard.officialImage);
+      fd.append('pricing', JSON.stringify(pricing));
+      fd.append('language', language);
       fd.append('variant', variant);
       fd.append('condition', condition);
-      fd.append('quantity', String(quantity));
-      if (purchasePrice.trim() !== '') fd.append('purchasePrice', purchasePrice.trim());
+      if (grade) fd.append('grade', grade);
+      fd.append('quantity', '1');
 
       const created = await api.addCard(fd);
       onCardAdded(created);
-      setAddedCount((n) => n + 1);
-      setLastAddedToast(`"${created.name}" aggiunta all'album!`);
+      setAddedCount((c) => c + 1);
+      setAddedToast(`${created.name} aggiunta alla collezione!`);
 
-      if (keepScanning) {
-        resetForNextScan();
+      if (inputMode === 'camera') {
+        resumeNextScan();
       } else {
         onClose();
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Errore nel salvataggio della carta.');
     } finally {
       setSaving(false);
     }
   };
 
-  const matchedPrice = selectedMatch
+  const toggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track) return;
+    try {
+      const next = !torchOn;
+      await track.applyConstraints({ advanced: [{ torch: next } as MediaTrackConstraintSet] });
+      setTorchOn(next);
+    } catch {
+      // Ignore unsupported hardware
+    }
+  };
+
+  const activePrice = liveDetail
     ? currency === 'USD'
-      ? selectedMatch.pricing.usd
-      : selectedMatch.pricing.eur
+      ? liveDetail.pricing.usd
+      : liveDetail.pricing.eur
     : null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center sm:p-4"
-      style={{ background: 'var(--modal-backdrop)', backdropFilter: 'blur(8px)' }}
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="binder-sheet w-full h-full sm:h-auto sm:max-h-[92vh] sm:max-w-2xl sm:rounded-3xl overflow-hidden flex flex-col"
-      >
-        {/* Top Scanner Header */}
-        <div
-          className="px-4 sm:px-5 py-3 flex items-center justify-between gap-2 border-b shrink-0"
-          style={{ borderColor: 'var(--divider)' }}
-        >
-          <div className="soft-pill p-1 rounded-full inline-flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                setInputMode('camera');
-                if (stage !== 'capture') resetForNextScan();
-              }}
-              className={`px-3 py-1 rounded-full text-xs font-bold inline-flex items-center gap-1.5 ${
-                inputMode === 'camera' ? 'soft-btn-primary' : ''
-              }`}
-              style={inputMode === 'camera' ? undefined : { color: 'var(--text-muted)' }}
-            >
-              <Camera className="w-3.5 h-3.5" />
-              <span>Scanner Live</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setInputMode('gallery');
-                setStage('capture');
-              }}
-              className={`px-3 py-1 rounded-full text-xs font-bold inline-flex items-center gap-1.5 ${
-                inputMode === 'gallery' ? 'soft-btn-primary' : ''
-              }`}
-              style={inputMode === 'gallery' ? undefined : { color: 'var(--text-muted)' }}
-            >
-              <Images className="w-3.5 h-3.5" />
-              <span>Galleria / Cerca</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <select
-              aria-label="Lingua carte"
-              value={searchLang}
-              onChange={(e) => setSearchLang(e.target.value as CardLanguage)}
-              className="soft-pill px-2.5 py-1 rounded-full text-xs font-bold cursor-pointer"
-            >
-              {(Object.keys(LANGUAGE_LABELS) as CardLanguage[]).map((l) => (
-                <option key={l} value={l}>
-                  {l.toUpperCase()}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Chiudi scanner"
-              className="soft-pill soft-pill-interactive w-8 h-8 rounded-full flex items-center justify-center"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+    <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col">
+      {/* Top Minimal Scanner Bar */}
+      <div className="px-4 py-3 flex items-center justify-between gap-2 bg-slate-950/90 backdrop-blur-md z-20 border-b border-white/10">
+        <div className="bg-white/10 p-1 rounded-full inline-flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setInputMode('camera');
+              resumeNextScan();
+            }}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition ${
+              inputMode === 'camera' ? 'bg-white text-slate-950' : 'text-white/75'
+            }`}
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span>Auto-Scan</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setInputMode('gallery');
+              setSheetMode('none');
+            }}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition ${
+              inputMode === 'gallery' ? 'bg-white text-slate-950' : 'text-white/75'
+            }`}
+          >
+            <Images className="w-3.5 h-3.5" />
+            <span>Galleria / Cerca</span>
+          </button>
         </div>
 
-        {/* Continuous Scan Feedback Banner */}
-        {lastAddedToast && (
-          <div className="px-4 py-2 text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5">
-              <Check className="w-3.5 h-3.5" />
-              {lastAddedToast} ({addedCount} in questa sessione)
+        <div className="flex items-center gap-2">
+          {addedCount > 0 && (
+            <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-bold">
+              +{addedCount} aggiunte
             </span>
-            <button type="button" onClick={onClose} className="underline">
-              Vai all’album
-            </button>
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Chiudi scanner"
+            className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
 
-        {/* ==================== PHASE 1A: LIVE CAMERA VIEWFINDER ==================== */}
-        {stage === 'capture' && inputMode === 'camera' && (
-          <div className="flex-1 flex flex-col bg-slate-950 relative overflow-hidden min-h-[460px] sm:min-h-[540px]">
-            <div ref={frameContainerRef} className="relative flex-1 w-full overflow-hidden">
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted
-                className="absolute inset-0 w-full h-full object-cover"
-              />
+      {/* Toast after adding card */}
+      {addedToast && sheetMode === 'none' && (
+        <div className="mx-auto mt-2 px-4 py-1.5 rounded-full bg-emerald-500 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 z-20 shadow-lg">
+          <Check className="w-3.5 h-3.5 stroke-[3]" />
+          <span>{addedToast}</span>
+        </div>
+      )}
 
-              {/* PullVue-style Darkened Mask + 5:7 Card Reticle */}
-              {cameraReady && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center p-6 pointer-events-none">
-                  <div
-                    ref={guideBoxRef}
-                    className="relative aspect-[5/7] h-[68%] max-h-[370px] rounded-2xl"
-                    style={{
-                      boxShadow: '0 0 0 9999px rgba(8, 12, 22, 0.56)',
-                    }}
-                  >
-                    {/* Crisp Corner Brackets */}
-                    <span className="absolute -top-0.5 -left-0.5 w-7 h-7 border-t-[3px] border-l-[3px] border-white rounded-tl-2xl" />
-                    <span className="absolute -top-0.5 -right-0.5 w-7 h-7 border-t-[3px] border-r-[3px] border-white rounded-tr-2xl" />
-                    <span className="absolute -bottom-0.5 -left-0.5 w-7 h-7 border-b-[3px] border-l-[3px] border-white rounded-bl-2xl" />
-                    <span className="absolute -bottom-0.5 -right-0.5 w-7 h-7 border-b-[3px] border-r-[3px] border-white rounded-br-2xl" />
-                    <span className="absolute inset-x-4 top-[14%] border-t border-dashed border-white/35" />
-                  </div>
-                  <p className="mt-4 px-3.5 py-1 rounded-full bg-black/55 text-white text-xs font-semibold backdrop-blur-sm">
-                    Inquadra la carta nella cornice e premi Scansiona
-                  </p>
-                </div>
-              )}
+      {/* ==================== LIVE CAMERA VIEWPORT (NO SHUTTER CLICK NEEDED!) ==================== */}
+      {inputMode === 'camera' && (
+        <div ref={frameContainerRef} className="relative flex-1 w-full overflow-hidden">
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className="absolute inset-0 w-full h-full object-cover"
+          />
 
-              {/* Camera Error / Permission Fallback */}
-              {cameraError && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-white bg-slate-900/95 space-y-4">
-                  <div className="w-14 h-14 rounded-full bg-white/10 flex items-center justify-center">
-                    <Camera className="w-7 h-7 text-rose-400" />
-                  </div>
-                  <p className="text-sm max-w-xs leading-relaxed text-slate-200">{cameraError}</p>
-                  <div className="flex flex-wrap justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={startCamera}
-                      className="soft-btn-primary px-4 py-2 rounded-full text-xs font-bold inline-flex items-center gap-1.5"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Riprova Fotocamera</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setInputMode('gallery')}
-                      className="px-4 py-2 rounded-full text-xs font-bold bg-white/15 hover:bg-white/25 text-white inline-flex items-center gap-1.5"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>Carica da Galleria</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Floating Top-Right Camera Utility Controls */}
-              {cameraReady && (
-                <div className="absolute top-3 right-3 flex items-center gap-2">
-                  {torchSupported && (
-                    <button
-                      type="button"
-                      onClick={toggleTorch}
-                      aria-label="Torcia"
-                      className={`w-10 h-10 rounded-full flex items-center justify-center backdrop-blur-md transition ${
-                        torchOn ? 'bg-amber-400 text-slate-900' : 'bg-black/50 text-white'
-                      }`}
-                    >
-                      <Flashlight className="w-4 h-4" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))}
-                    aria-label="Cambia fotocamera"
-                    className="w-10 h-10 rounded-full bg-black/50 text-white flex items-center justify-center backdrop-blur-md"
-                  >
-                    <SwitchCamera className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Bottom Shutter Bar */}
-            <div className="px-5 py-4 bg-slate-950/95 border-t border-white/10 flex items-center justify-between gap-4">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+          {/* Card Alignment Reticle */}
+          {cameraReady && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center p-6 pointer-events-none">
+              <div
+                ref={guideBoxRef}
+                className={`relative aspect-[5/7] h-[66%] max-h-[410px] rounded-2xl transition-all duration-200 ${
+                  cardDetectedInFrame ? 'scale-[1.01]' : ''
+                }`}
+                style={{
+                  boxShadow: '0 0 0 9999px rgba(8, 10, 18, 0.58)',
+                }}
               >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Galleria</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={!cameraReady}
-                onClick={handleShutterCapture}
-                className="soft-btn-crimson px-7 py-3 rounded-full text-sm font-extrabold inline-flex items-center gap-2 disabled:opacity-40"
-              >
-                <Camera className="w-4 h-4" />
-                <span>Scansiona Carta</span>
-              </button>
-
-              <div className="w-[82px] text-right text-[11px] text-slate-400 font-mono">
-                {hasGeminiKey ? 'AI Vision' : 'OCR+pHash'}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ==================== PHASE 1B: GALLERY UPLOAD & MANUAL SEARCH ==================== */}
-        {stage === 'capture' && inputMode === 'gallery' && (
-          <div className="flex-1 overflow-y-auto p-5 space-y-5">
-            <div
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                const f = e.dataTransfer.files?.[0];
-                if (f) processCapturedFile(f);
-              }}
-              onClick={() => fileInputRef.current?.click()}
-              className="pocket-recess rounded-3xl p-8 text-center cursor-pointer space-y-3 border-2 border-dashed hover:border-blue-400 transition"
-              style={{ borderColor: 'var(--divider)' }}
-            >
-              <div className="soft-pill w-14 h-14 mx-auto rounded-full flex items-center justify-center">
-                <Upload className="w-6 h-6 text-blue-500" />
-              </div>
-              <div className="font-display font-extrabold text-base">
-                Carica una foto dalla galleria o trascinala qui
-              </div>
-              <p className="text-xs max-w-sm mx-auto" style={{ color: 'var(--text-muted)' }}>
-                Riconosceremo nome, edizione e artwork con OCR + RGB pHash e ti faremo confermare la carta prima di
-                salvarla nell’album.
-              </p>
-            </div>
-
-            {/* Direct Catalog Search without Photo */}
-            <div className="space-y-2.5">
-              <div className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
-                Oppure cerca direttamente nel catalogo Pokémon (TCGdex):
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      runSearchAndVisualRank(searchQuery, searchNumber, searchLang, '').then((res) => {
-                        if (res.length > 0) setStage('confirm');
-                      });
-                    }
-                  }}
-                  placeholder="Es. Charizard V, Pikachu 173/165..."
-                  className="soft-input flex-1 px-4 py-2.5 rounded-full text-sm"
+                <span
+                  className={`absolute -top-0.5 -left-0.5 w-8 h-8 border-t-[3.5px] border-l-[3.5px] rounded-tl-2xl transition-colors ${
+                    cardDetectedInFrame ? 'border-emerald-400' : 'border-white'
+                  }`}
                 />
+                <span
+                  className={`absolute -top-0.5 -right-0.5 w-8 h-8 border-t-[3.5px] border-r-[3.5px] rounded-tr-2xl transition-colors ${
+                    cardDetectedInFrame ? 'border-emerald-400' : 'border-white'
+                  }`}
+                />
+                <span
+                  className={`absolute -bottom-0.5 -left-0.5 w-8 h-8 border-b-[3.5px] border-l-[3.5px] rounded-bl-2xl transition-colors ${
+                    cardDetectedInFrame ? 'border-emerald-400' : 'border-white'
+                  }`}
+                />
+                <span
+                  className={`absolute -bottom-0.5 -right-0.5 w-8 h-8 border-b-[3.5px] border-r-[3.5px] rounded-br-2xl transition-colors ${
+                    cardDetectedInFrame ? 'border-emerald-400' : 'border-white'
+                  }`}
+                />
+              </div>
+
+              <div className="mt-4 px-4 py-1.5 rounded-full bg-black/65 backdrop-blur-md text-xs font-semibold flex items-center gap-2">
+                {!dbReady ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+                    <span>Caricamento indice 22.000+ carte Pokémon...</span>
+                  </>
+                ) : (
+                  <>
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        cardDetectedInFrame ? 'bg-emerald-400 animate-ping' : 'bg-white/60'
+                      }`}
+                    />
+                    <span>{liveHint}</span>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Camera Error */}
+          {(cameraError || dbError) && (
+            <div className="absolute inset-0 bg-slate-950/95 flex flex-col items-center justify-center p-6 text-center space-y-4">
+              <p className="text-sm max-w-xs text-slate-300">{cameraError || dbError}</p>
+              <div className="flex gap-2">
                 <button
                   type="button"
-                  disabled={searching}
-                  onClick={() =>
-                    runSearchAndVisualRank(searchQuery, searchNumber, searchLang, '').then((res) => {
-                      if (res.length > 0) setStage('confirm');
-                    })
-                  }
-                  className="soft-btn-primary px-5 py-2.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5"
+                  onClick={startCamera}
+                  className="px-4 py-2 rounded-full bg-blue-600 text-xs font-bold inline-flex items-center gap-1.5"
                 >
-                  {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                  <span>Cerca</span>
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Riprova</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInputMode('gallery')}
+                  className="px-4 py-2 rounded-full bg-white/15 text-xs font-bold"
+                >
+                  Usa Galleria / Cerca
                 </button>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* ==================== PHASE 2: ANALYZING OVERLAY ==================== */}
-        {stage === 'analyzing' && (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 space-y-5 min-h-[420px]">
-            {photoPreviewUrl && (
-              <div className="pocket-recess p-2 rounded-2xl w-44">
-                <div className="aspect-[5/7] rounded-xl overflow-hidden relative">
-                  <img src={photoPreviewUrl} alt="Scansione" className="w-full h-full object-cover" />
-                  <div className="absolute inset-0 bg-blue-500/20 animate-pulse" />
-                </div>
+          {/* Camera Utilities + Manual "Mostra Opzioni" */}
+          {cameraReady && sheetMode === 'none' && (
+            <>
+              <div className="absolute top-3 right-3 flex items-center gap-2">
+                {torchSupported && (
+                  <button
+                    type="button"
+                    onClick={toggleTorch}
+                    aria-label="Torcia"
+                    className={`w-10 h-10 rounded-full flex items-center justify-center backdrop-blur-md ${
+                      torchOn ? 'bg-amber-400 text-slate-950' : 'bg-black/50 text-white'
+                    }`}
+                  >
+                    <Flashlight className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))}
+                  aria-label="Inverti fotocamera"
+                  className="w-10 h-10 rounded-full bg-black/50 text-white flex items-center justify-center backdrop-blur-md"
+                >
+                  <SwitchCamera className="w-4 h-4" />
+                </button>
               </div>
-            )}
-            <div className="flex items-center gap-2.5 text-sm font-bold">
-              <Loader2 className="w-5 h-5 animate-spin" style={{ color: 'var(--accent-blue-from)' }} />
-              <span>{statusMessage || 'Analisi carta in corso...'}</span>
+
+              <div className="absolute bottom-5 inset-x-0 flex justify-center gap-2.5 px-4">
+                <button
+                  type="button"
+                  disabled={!dbReady}
+                  onClick={handleManualShowOptions}
+                  className="px-5 py-2.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-xs font-bold transition disabled:opacity-40"
+                >
+                  Non si blocca? Mostra opzioni ora
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ==================== GALLERY / DIRECT CATALOG SEARCH MODE ==================== */}
+      {inputMode === 'gallery' && sheetMode === 'none' && (
+        <div className="flex-1 overflow-y-auto p-5 max-w-xl w-full mx-auto space-y-5">
+          <div
+            onClick={() => fileInputRef.current?.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const f = e.dataTransfer.files?.[0];
+              if (f) handleGalleryFile(f);
+            }}
+            className="rounded-3xl border-2 border-dashed border-white/20 hover:border-sky-400 bg-white/5 p-10 text-center cursor-pointer space-y-3 transition"
+          >
+            <Upload className="w-8 h-8 mx-auto text-sky-400" />
+            <div className="font-display font-extrabold text-base">
+              Scegli o trascina la foto di una carta
             </div>
-            <p className="text-xs text-center max-w-xs" style={{ color: 'var(--text-muted)' }}>
-              Confronto nome, numero e artwork con il catalogo Cardmarket / TCGdex
+            <p className="text-xs text-slate-400">
+              Confronto visivo istantaneo su oltre 22.000 carte Pokémon senza bisogno di OCR
             </p>
           </div>
-        )}
 
-        {/* ==================== PHASE 3: PULLVUE-STYLE VISUAL CONFIRMATION ==================== */}
-        {stage === 'confirm' && (
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
-            {/* Side-by-Side Comparison: Your Captured Card vs Recognized Card */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold inline-flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                  {selectedMatch ? 'È questa la carta che stavi inquadrando?' : 'Conferma o cerca la carta'}
-                </span>
-                {engineBadge && (
-                  <span
-                    className="font-mono text-[10px] px-2 py-0.5 rounded-full"
-                    style={{ background: 'var(--pocket-bg)', color: 'var(--text-muted)' }}
-                  >
-                    {engineBadge}
+          <form onSubmit={handleManualCatalogSearch} className="space-y-2">
+            <label className="block text-xs font-bold text-slate-400">
+              Oppure cerca una carta per nome o numero:
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Es. Chandelure, Deoxys ex, Charizard 154..."
+                className="flex-1 px-4 py-2.5 rounded-full bg-white/10 border border-white/15 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
+              />
+              <button
+                type="submit"
+                disabled={searchingCatalog}
+                className="px-5 py-2.5 rounded-full bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs inline-flex items-center gap-1.5"
+              >
+                {searchingCatalog ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                <span>Cerca</span>
+              </button>
+            </div>
+          </form>
+
+          {candidates.length > 0 && (
+            <div className="grid grid-cols-3 gap-3 pt-2">
+              {candidates.map((c) => (
+                <button
+                  key={c.tcgdexId}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCard(c);
+                    setSheetMode('single');
+                  }}
+                  className="text-left group focus:outline-none"
+                >
+                  <div className="aspect-[5/7] rounded-xl overflow-hidden bg-white/5 border border-white/10 group-hover:border-sky-400 transition">
+                    <img
+                      src={c.officialThumb}
+                      onError={(e) => {
+                        if (e.currentTarget.src !== c.fallbackThumb) {
+                          e.currentTarget.src = c.fallbackThumb;
+                        }
+                      }}
+                      alt={c.name}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="mt-1 text-xs font-bold truncate">{c.name}</div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {c.setName} · #{c.localId}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== BOTTOM SHEET A: CONFIDENT SINGLE CARD (EXACT PULLVUE FLOW!) ==================== */}
+      {sheetMode === 'single' && selectedCard && (
+        <div
+          className="fixed inset-0 z-30 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center"
+          onClick={resumeNextScan}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#16151D] text-white rounded-t-3xl sm:rounded-3xl px-5 pt-3 pb-6 space-y-4 max-h-[94vh] overflow-y-auto shadow-2xl border border-white/10"
+          >
+            {/* Drag Handle */}
+            <div className="w-10 h-1 rounded-full bg-white/25 mx-auto" />
+
+            {/* Top Action Row: "Non è questa carta?" | "Scansiona la prossima" */}
+            <div className="flex items-center justify-between gap-4 text-sm font-bold pt-1">
+              <button
+                type="button"
+                onClick={() => setSheetMode('options')}
+                className="text-indigo-300 hover:text-indigo-200 transition text-left"
+              >
+                Non è questa carta?
+              </button>
+              <button
+                type="button"
+                onClick={resumeNextScan}
+                className="text-indigo-300 hover:text-indigo-200 transition text-right"
+              >
+                Scansiona la prossima
+              </button>
+            </div>
+
+            {/* Center Hero Card Preview */}
+            <div className="flex flex-col items-center space-y-2 pt-1">
+              <div
+                onClick={() => {
+                  if (capturedPreviewUrl) setShowCapturedPhoto((v) => !v);
+                }}
+                className="w-52 sm:w-56 aspect-[5/7] rounded-2xl overflow-hidden shadow-2xl border border-white/15 relative cursor-pointer bg-white/5"
+              >
+                <img
+                  src={
+                    showCapturedPhoto && capturedPreviewUrl
+                      ? capturedPreviewUrl
+                      : liveDetail?.officialImage || selectedCard.officialImage
+                  }
+                  onError={(e) => {
+                    if (!showCapturedPhoto && e.currentTarget.src !== selectedCard.fallbackImage) {
+                      e.currentTarget.src = selectedCard.fallbackImage;
+                    }
+                  }}
+                  alt={selectedCard.name}
+                  className="w-full h-full object-cover"
+                />
+                {capturedPreviewUrl && (
+                  <span className="absolute bottom-2 right-2 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-black/65 text-white backdrop-blur-sm">
+                    {showCapturedPhoto ? 'La tua foto · Tocca per HD' : 'Tocca per tua foto'}
                   </span>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:gap-5 items-stretch">
-                {/* Left: Your Framed Real Photo */}
-                <div className="pocket-recess rounded-2xl p-2.5 flex flex-col items-center">
-                  <div className="aspect-[5/7] w-full max-w-[185px] rounded-xl overflow-hidden bg-black/10 relative">
-                    {photoPreviewUrl ? (
-                      <img src={photoPreviewUrl} alt="La tua carta" className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center text-xs opacity-60">
-                        <Camera className="w-5 h-5 mb-1" />
-                        <span>Nessuna foto caricata</span>
-                      </div>
-                    )}
-                    <span className="absolute bottom-1.5 inset-x-1.5 text-center py-0.5 rounded-full text-[10px] font-bold bg-black/60 text-white backdrop-blur-sm">
-                      La Tua Foto
-                    </span>
-                  </div>
-                </div>
-
-                {/* Right: Matched Official Card + Live Price */}
-                <div className="pocket-recess rounded-2xl p-2.5 flex flex-col items-center justify-between">
-                  {selectedMatch ? (
-                    <>
-                      <div className="aspect-[5/7] w-full max-w-[185px] rounded-xl overflow-hidden bg-black/10 relative">
-                        {selectedMatch.officialImage && (
-                          <img
-                            src={selectedMatch.officialImage}
-                            alt={selectedMatch.name}
-                            className="w-full h-full object-cover"
-                          />
-                        )}
-                        {selectedMatch.visualScore !== undefined && (
-                          <span className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white shadow">
-                            {selectedMatch.visualScore}% match
-                          </span>
-                        )}
-                        <span className="absolute bottom-1.5 inset-x-1.5 text-center py-0.5 rounded-full text-[10px] font-bold bg-blue-600/85 text-white backdrop-blur-sm">
-                          Riconosciuta
-                        </span>
-                      </div>
-                    </>
+              {/* Card Title + Edition + Live Unlocked Price */}
+              <div className="text-center space-y-0.5 pt-1">
+                <h3 className="font-display text-2xl font-extrabold tracking-tight">
+                  {liveDetail?.name || selectedCard.name}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {liveDetail?.setName || selectedCard.setName} · #{liveDetail?.localId || selectedCard.localId}
+                  {liveDetail?.setTotal ? `/${liveDetail.setTotal}` : ''}
+                </p>
+                <div className="pt-1 inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/5 border border-white/10">
+                  <span className="text-[11px] text-slate-400">Cardmarket:</span>
+                  {loadingPrice ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-300" />
                   ) : (
-                    <div className="aspect-[5/7] w-full max-w-[185px] rounded-xl border border-dashed flex flex-col items-center justify-center p-3 text-center text-xs gap-2" style={{ borderColor: 'var(--divider)', color: 'var(--text-muted)' }}>
-                      <Search className="w-5 h-5" />
-                      <span>Nessun match automatico. Usa la ricerca qui sotto.</span>
-                    </div>
+                    <span className="text-sm font-extrabold text-emerald-400 tabular-nums">
+                      {formatMoney(activePrice, currency)}
+                    </span>
                   )}
                 </div>
               </div>
             </div>
 
-            {/* Matched Card Info & Live Price Banner */}
-            {selectedMatch && (
-              <div className="soft-pill rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="font-display text-base font-extrabold truncate">{selectedMatch.name}</div>
-                  <div className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
-                    {selectedMatch.setName} · #{selectedMatch.localId}
-                    {selectedMatch.setTotal ? `/${selectedMatch.setTotal}` : ''}
-                    {selectedMatch.rarity ? ` · ${selectedMatch.rarity}` : ''}
-                  </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <div className="text-[10px] font-semibold" style={{ color: 'var(--text-subtle)' }}>
-                    Cardmarket
-                  </div>
-                  <div
-                    className="font-display text-lg font-extrabold tabular-nums"
-                    style={{ color: 'var(--accent-blue-from)' }}
-                  >
-                    {formatMoney(matchedPrice, currency)}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Quick Variant / Condition / Album Chips */}
+            {/* Compact Variant / Language / Condition / Album Selectors */}
             <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="block text-[10px] font-bold mb-1" style={{ color: 'var(--text-muted)' }}>
-                  Variante
-                </label>
-                <select
-                  value={variant}
-                  onChange={(e) => setVariant(e.target.value as CardVariant)}
-                  className="soft-input w-full px-2.5 py-2 rounded-xl text-xs font-semibold"
-                >
-                  {(Object.keys(VARIANT_LABELS) as CardVariant[]).map((v) => (
-                    <option key={v} value={v}>
-                      {VARIANT_LABELS[v]}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <select
+                aria-label="Variante"
+                value={variant}
+                onChange={(e) => setVariant(e.target.value as CardVariant)}
+                className="px-2.5 py-2 rounded-xl bg-white/10 border border-white/10 text-xs font-semibold text-white focus:outline-none"
+              >
+                {(Object.keys(VARIANT_LABELS) as CardVariant[]).map((v) => (
+                  <option key={v} value={v} className="bg-slate-900">
+                    {VARIANT_LABELS[v]}
+                  </option>
+                ))}
+              </select>
 
-              <div>
-                <label className="block text-[10px] font-bold mb-1" style={{ color: 'var(--text-muted)' }}>
-                  Condizione
-                </label>
-                <select
-                  value={condition}
-                  onChange={(e) => setCondition(e.target.value as CardCondition)}
-                  className="soft-input w-full px-2.5 py-2 rounded-xl text-xs font-semibold"
-                >
-                  {(Object.keys(CONDITION_LABELS) as CardCondition[]).map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <select
+                aria-label="Lingua"
+                value={language}
+                onChange={(e) => setLanguage(e.target.value as CardLanguage)}
+                className="px-2.5 py-2 rounded-xl bg-white/10 border border-white/10 text-xs font-semibold text-white focus:outline-none"
+              >
+                {(Object.keys(LANGUAGE_LABELS) as CardLanguage[]).map((l) => (
+                  <option key={l} value={l} className="bg-slate-900">
+                    {LANGUAGE_LABELS[l]}
+                  </option>
+                ))}
+              </select>
 
-              <div>
-                <label className="block text-[10px] font-bold mb-1" style={{ color: 'var(--text-muted)' }}>
-                  Album
-                </label>
+              <select
+                aria-label="Condizione"
+                value={condition}
+                onChange={(e) => setCondition(e.target.value as CardCondition)}
+                className="px-2.5 py-2 rounded-xl bg-white/10 border border-white/10 text-xs font-semibold text-white focus:outline-none"
+              >
+                {(Object.keys(CONDITION_LABELS) as CardCondition[]).map((c) => (
+                  <option key={c} value={c} className="bg-slate-900">
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {albums.length > 1 && (
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-slate-400">Raccoglitore:</span>
                 <select
                   value={albumId}
                   onChange={(e) => setAlbumId(e.target.value)}
-                  className="soft-input w-full px-2.5 py-2 rounded-xl text-xs font-semibold"
+                  className="px-3 py-1.5 rounded-full bg-white/10 border border-white/10 text-xs font-semibold text-white"
                 >
                   {albums.map((a) => (
-                    <option key={a.id} value={a.id}>
+                    <option key={a.id} value={a.id} className="bg-slate-900">
                       {a.name}
                     </option>
                   ))}
                 </select>
               </div>
-            </div>
-
-            {/* Toggle Alternatives & Quick Refine Search */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAlternatives((v) => !v)}
-                  className="text-xs font-bold underline"
-                  style={{ color: 'var(--accent-blue-from)' }}
-                >
-                  {showAlternatives
-                    ? 'Nascondi altri match e ricerca'
-                    : `Non è questa? Vedi altri match (${matches.length}) o cerca`}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={resetForNextScan}
-                  className="text-xs font-semibold inline-flex items-center gap-1"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Riscansiona</span>
-                </button>
-              </div>
-
-              {showAlternatives && (
-                <div className="pocket-recess rounded-2xl p-3 space-y-3">
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => {
-                        setSearchQuery(e.target.value);
-                        if (!selectedMatch) setManualName(e.target.value);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          runSearchAndVisualRank(searchQuery, searchNumber, searchLang, photoPreviewUrl);
-                        }
-                      }}
-                      placeholder="Nome (es. Charizard, Pikachu)"
-                      className="soft-input flex-1 px-3 py-1.5 rounded-full text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={searchNumber}
-                      onChange={(e) => setSearchNumber(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          runSearchAndVisualRank(searchQuery, searchNumber, searchLang, photoPreviewUrl);
-                        }
-                      }}
-                      placeholder="N° (154)"
-                      className="soft-input w-20 px-2.5 py-1.5 rounded-full text-xs font-mono"
-                    />
-                    <button
-                      type="button"
-                      disabled={searching}
-                      onClick={() =>
-                        runSearchAndVisualRank(searchQuery, searchNumber, searchLang, photoPreviewUrl)
-                      }
-                      className="soft-btn-primary px-3.5 py-1.5 rounded-full text-xs font-bold"
-                    >
-                      {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Cerca'}
-                    </button>
-                  </div>
-
-                  {matches.length > 0 && (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto">
-                      {matches.map((m) => {
-                        const isSel = selectedMatch?.tcgdexId === m.tcgdexId;
-                        const p = currency === 'USD' ? m.pricing.usd : m.pricing.eur;
-                        return (
-                          <button
-                            key={m.tcgdexId}
-                            type="button"
-                            onClick={() => applyCandidate(m)}
-                            className={`soft-pill p-1.5 rounded-xl text-left flex items-center gap-2 ${
-                              isSel ? 'ring-2 ring-blue-500' : 'opacity-85 hover:opacity-100'
-                            }`}
-                          >
-                            <img
-                              src={m.officialThumb || m.officialImage}
-                              alt={m.name}
-                              className="w-9 h-12 rounded object-cover shrink-0 bg-black/10"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="text-[11px] font-bold truncate">{m.name}</div>
-                              <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
-                                {m.setName} #{m.localId}
-                              </div>
-                              <div className="flex items-center justify-between text-[10px] mt-0.5">
-                                <span className="font-bold" style={{ color: 'var(--accent-blue-from)' }}>
-                                  {formatMoney(p, currency)}
-                                </span>
-                                {m.visualScore !== undefined && (
-                                  <span className="font-mono text-emerald-600 dark:text-emerald-400">
-                                    {m.visualScore}%
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {matches.length === 0 && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        value={manualName}
-                        onChange={(e) => setManualName(e.target.value)}
-                        placeholder="Nome carta manuale"
-                        className="soft-input px-3 py-1.5 rounded-xl text-xs"
-                      />
-                      <input
-                        type="text"
-                        value={manualSet}
-                        onChange={(e) => setManualSet(e.target.value)}
-                        placeholder="Edizione manuale"
-                        className="soft-input px-3 py-1.5 rounded-xl text-xs"
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {error && (
-              <div className="rounded-2xl px-3.5 py-2 text-xs font-semibold bg-rose-500/10 text-rose-500">
-                {error}
-              </div>
             )}
 
-            {/* PullVue-style Confirm CTA Bar */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+            {/* Optional Share Button + Primary "Aggiungi alla collezione" Pill */}
+            <div className="space-y-2.5 pt-1">
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => handleConfirmSave(false)}
-                className="soft-btn-primary flex-1 py-3 px-5 rounded-full text-sm font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-60"
+                onClick={handleAddToCollection}
+                className="w-full py-3.5 px-6 rounded-full bg-indigo-400 hover:bg-indigo-300 text-slate-950 font-display font-extrabold text-base inline-flex items-center justify-center gap-2 transition shadow-lg disabled:opacity-50"
               >
-                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4 stroke-[2.5]" />}
-                <span>Sì, è questa · Aggiungi all’Album</span>
+                {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <PlusCircle className="w-5 h-5" />}
+                <span>
+                  {grade ? `Aggiungi alla collezione (${grade})` : 'Aggiungi alla collezione'}
+                </span>
               </button>
 
-              {inputMode === 'camera' && (
+              <div className="flex items-center justify-between pt-1 px-1">
                 <button
                   type="button"
-                  disabled={saving}
-                  onClick={() => handleConfirmSave(true)}
-                  className="soft-pill soft-pill-interactive py-3 px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  onClick={() => setShowGradingPicker((v) => !v)}
+                  className="text-xs font-bold text-indigo-300 hover:text-indigo-200 inline-flex items-center gap-1.5"
                 >
-                  <Camera className="w-3.5 h-3.5 text-rose-500" />
-                  <span>Conferma e Scansiona Altra</span>
+                  <Award className="w-4 h-4" />
+                  <span>{grade ? `Gradata: ${grade} (cambia)` : 'Aggiungi carta gradata'}</span>
                 </button>
+
+                {typeof navigator.share === 'function' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator
+                        .share({
+                          title: selectedCard.name,
+                          text: `${selectedCard.name} (${selectedCard.setName} #${selectedCard.localId}) — ${formatMoney(activePrice, currency)}`,
+                        })
+                        .catch(() => undefined);
+                    }}
+                    className="text-xs font-semibold text-slate-300 hover:text-white inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-white/15"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>Condividi</span>
+                  </button>
+                )}
+              </div>
+
+              {showGradingPicker && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {GRADE_OPTIONS.map((g) => (
+                    <button
+                      key={g || 'none'}
+                      type="button"
+                      onClick={() => setGrade(g)}
+                      className={`px-2.5 py-1 rounded-full text-xs font-bold border transition ${
+                        grade === g
+                          ? 'bg-indigo-400 text-slate-950 border-indigo-400'
+                          : 'bg-white/5 text-slate-300 border-white/15'
+                      }`}
+                    >
+                      {g || 'Non gradata'}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Hidden shared file input for Gallery picking */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) processCapturedFile(f);
-            e.target.value = '';
-          }}
-        />
-      </div>
+      {/* ==================== BOTTOM SHEET B: UNCERTAIN / MULTIPLE CARD PREVIEWS GRID ==================== */}
+      {sheetMode === 'options' && (
+        <div
+          className="fixed inset-0 z-30 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center"
+          onClick={resumeNextScan}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg bg-[#16151D] text-white rounded-t-3xl sm:rounded-3xl px-5 pt-3 pb-6 space-y-4 max-h-[92vh] flex flex-col shadow-2xl border border-white/10"
+          >
+            <div className="w-10 h-1 rounded-full bg-white/25 mx-auto shrink-0" />
+
+            <div className="flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <h3 className="font-display text-lg font-extrabold">Quale carta stai inquadrando?</h3>
+                <p className="text-xs text-slate-400">Tocca l’anteprima della carta giusta per confermarla</p>
+              </div>
+              <button
+                type="button"
+                onClick={resumeNextScan}
+                className="text-xs font-bold text-indigo-300 hover:text-indigo-200 shrink-0"
+              >
+                Riscansiona
+              </button>
+            </div>
+
+            {/* Quick filter/search inside options */}
+            <form onSubmit={handleManualCatalogSearch} className="flex gap-2 shrink-0">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cerca per nome o numero (es. Chandelure 018)..."
+                className="flex-1 px-3.5 py-2 rounded-full bg-white/10 border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
+              />
+              <button
+                type="submit"
+                disabled={searchingCatalog}
+                className="px-4 py-2 rounded-full bg-indigo-400 text-slate-950 text-xs font-extrabold"
+              >
+                {searchingCatalog ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Cerca'}
+              </button>
+            </form>
+
+            {/* Visual Grid of Card Previews — just tap to select! */}
+            <div className="overflow-y-auto pr-1 grid grid-cols-3 gap-3">
+              {candidates.map((cand) => (
+                <button
+                  key={cand.tcgdexId}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCard(cand);
+                    setSheetMode('single');
+                  }}
+                  className="text-left group focus:outline-none"
+                >
+                  <div className="aspect-[5/7] rounded-xl overflow-hidden bg-white/5 border-2 border-transparent group-hover:border-indigo-400 transition relative shadow-md">
+                    <img
+                      src={cand.officialThumb}
+                      onError={(e) => {
+                        if (e.currentTarget.src !== cand.fallbackThumb) {
+                          e.currentTarget.src = cand.fallbackThumb;
+                        }
+                      }}
+                      alt={cand.name}
+                      loading="lazy"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="mt-1.5 text-xs font-bold truncate">{cand.name}</div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {cand.setName} · #{cand.localId}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleGalleryFile(f);
+          e.target.value = '';
+        }}
+      />
     </div>
   );
 }

@@ -202,6 +202,7 @@ app.post('/api/cards', uploadDisk.single('photo'), (req, res) => {
     language: body.language || db.settings.language || 'it',
     variant,
     condition: body.condition || 'NM',
+    grade: body.grade ? String(body.grade).trim() : '',
     quantity: Math.max(1, Number(body.quantity) || 1),
     purchasePrice: body.purchasePrice !== undefined && body.purchasePrice !== '' ? Number(body.purchasePrice) : null,
     notes: String(body.notes || '').trim(),
@@ -239,6 +240,7 @@ app.patch('/api/cards/:id', uploadDisk.single('photo'), (req, res) => {
     }
   }
   if (typeof body.condition === 'string') card.condition = body.condition;
+  if (typeof body.grade === 'string') card.grade = body.grade.trim();
   if (typeof body.language === 'string') card.language = body.language;
   if (body.quantity !== undefined) card.quantity = Math.max(1, Number(body.quantity) || 1);
   if (body.purchasePrice !== undefined) {
