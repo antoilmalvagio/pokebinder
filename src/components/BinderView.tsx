@@ -73,8 +73,6 @@ export function BinderView({
     slots.push(null);
   }
 
-  const hasAnyRealPhotos = albumCards.some((c) => Boolean(c.photoUrl));
-
   const handleDemo = async () => {
     setSeeding(true);
     try {
@@ -143,19 +141,19 @@ export function BinderView({
             <option value="nameAsc">Nome A–Z</option>
           </select>
 
-          {/* Real Photo vs Official Scan Toggle */}
-          {hasAnyRealPhotos && (
+          {/* Real Photo vs Official Card Preview Toggle (always accessible once cards exist) */}
+          {albumCards.length > 0 && (
             <button
               type="button"
               onClick={() => setPreferOfficial((v) => !v)}
               className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5"
               style={{ color: 'var(--text-main)' }}
-              title="Alterna tra le tue foto caricate e le scansioni ufficiali TCGdex"
+              title="Alterna tra le anteprime ufficiali HD delle carte e le tue foto scattate"
             >
               {preferOfficial ? (
                 <>
                   <ImageIcon className="w-3.5 h-3.5 text-blue-500" />
-                  <span>Scansioni HD</span>
+                  <span>Carte HD</span>
                 </>
               ) : (
                 <>
@@ -183,8 +181,8 @@ export function BinderView({
               Il raccoglitore &ldquo;{activeAlbum.name}&rdquo; è pronto
             </h2>
             <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-              Carica o scatta la foto di una tua carta Pokémon: riconosceremo nome, edizione e
-              valore live da Cardmarket, mostrando la tua foto reale dentro la tasca.
+              Inquadra una carta con la fotocamera live: ti mostreremo il confronto visivo per
+              confermarla e la vedrai subito nell’album con la sua anteprima e il prezzo Cardmarket.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
@@ -194,7 +192,7 @@ export function BinderView({
               className="soft-btn-crimson px-6 py-3 rounded-full text-sm font-bold inline-flex items-center gap-2"
             >
               <Camera className="w-4 h-4" />
-              <span>Carica la Prima Foto</span>
+              <span>Apri Scanner Fotocamera</span>
             </button>
 
             <button

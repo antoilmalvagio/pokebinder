@@ -45,7 +45,7 @@ export function BottomNav({ activeTab, onSelectTab, onOpenScanner }: BottomNavPr
           className="soft-btn-crimson px-4 sm:px-5 py-2 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 mx-0.5"
         >
           <Camera className="w-4 h-4" />
-          <span>Carica Foto</span>
+          <span>Scansiona</span>
         </button>
 
         <button

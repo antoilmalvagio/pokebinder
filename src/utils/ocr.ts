@@ -1,10 +1,29 @@
-import { createWorker } from 'tesseract.js';
+import { createWorker, PSM, type Worker } from 'tesseract.js';
 
 export interface LocalOcrResult {
   guessedName: string;
   guessedNumber: string;
   rawTopText: string;
   rawBottomText: string;
+}
+
+// Keep a single warm Tesseract worker alive across scans for PullVue-like speed
+let sharedWorkerPromise: Promise<Worker> | null = null;
+
+async function getWarmWorker(): Promise<Worker> {
+  if (!sharedWorkerPromise) {
+    sharedWorkerPromise = createWorker('eng+ita', 1);
+  }
+  try {
+    return await sharedWorkerPromise;
+  } catch (err) {
+    sharedWorkerPromise = null;
+    throw err;
+  }
+}
+
+export function prewarmOcrWorker(): void {
+  getWarmWorker().catch(() => undefined);
 }
 
 function loadImageFromFile(file: File): Promise<HTMLImageElement> {
@@ -23,27 +42,52 @@ function loadImageFromFile(file: File): Promise<HTMLImageElement> {
   });
 }
 
-function cropRegionToCanvas(
+function cropAndEnhance(
   img: HTMLImageElement,
   xRatio: number,
   yRatio: number,
   wRatio: number,
-  hRatio: number
+  hRatio: number,
+  threshold = false
 ): HTMLCanvasElement {
   const sx = Math.floor(img.naturalWidth * xRatio);
   const sy = Math.floor(img.naturalHeight * yRatio);
   const sw = Math.max(1, Math.floor(img.naturalWidth * wRatio));
   const sh = Math.max(1, Math.floor(img.naturalHeight * hRatio));
 
-  const scale = Math.min(2, Math.max(1, 900 / sw));
+  const scale = Math.min(2.4, Math.max(1.2, 900 / sw));
   const canvas = document.createElement('canvas');
   canvas.width = Math.floor(sw * scale);
   canvas.height = Math.floor(sh * scale);
 
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (ctx) {
-    ctx.filter = 'contrast(1.35) grayscale(1)';
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const d = imageData.data;
+
+    // Enhance luminance contrast for sharper dark-on-light & holo text legibility
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      sum += lum;
+    }
+    const avgLum = sum / (d.length / 4);
+
+    for (let i = 0; i < d.length; i += 4) {
+      let lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      // Boost contrast around midpoint
+      lum = (lum - avgLum) * 1.65 + 128;
+      if (threshold) {
+        lum = lum > 118 ? 255 : 0;
+      } else {
+        lum = Math.max(0, Math.min(255, lum));
+      }
+      d[i] = lum;
+      d[i + 1] = lum;
+      d[i + 2] = lum;
+    }
+    ctx.putImageData(imageData, 0, 0);
   }
   return canvas;
 }
@@ -68,7 +112,10 @@ const NOISE_WORDS = new Set([
   'PS',
   'HP',
   'PV',
-  'VSTAR',
+  'LVL',
+  'LV',
+  'NO',
+  'POKEMON',
 ]);
 
 function extractCardName(raw: string): string {
@@ -96,49 +143,60 @@ function extractCardName(raw: string): string {
 }
 
 function extractCardNumber(raw: string): string {
-  // Match standard Pokémon collector numbers like 154/172, 004/102, TG05/TG30, SV049/SV122
-  const slashMatch = raw.match(/\b([A-Za-z]{0,3}\d{1,3}[A-Za-z]?)\s*[/|\\]\s*[A-Za-z]{0,3}\d{2,3}\b/);
+  // Normalize common OCR mistakes around slash (e.g., "154l172", "154|172", "O04/102")
+  const cleaned = raw
+    .replace(/[|!\\]/g, '/')
+    .replace(/\bO(?=\d{1,2}\/)/g, '0');
+
+  const slashMatch = cleaned.match(/\b([A-Za-z]{0,3}\d{1,3}[A-Za-z]?)\s*\/\s*[A-Za-z]{0,3}\d{2,3}\b/);
   if (slashMatch) {
     return slashMatch[1].toUpperCase();
   }
-  const promoMatch = raw.match(/\b((?:SWSH|SVP|SM|XY|BW)\d{2,3})\b/i);
+  const promoMatch = cleaned.match(/\b((?:SWSH|SVP|SM|XY|BW|TG|GG)\d{2,3})\b/i);
   if (promoMatch) {
     return promoMatch[1].toUpperCase();
   }
   return '';
 }
 
+/**
+ * 3-Zone Pokémon Card OCR tailored to framed 5:7 cards:
+ * 1) Top name strip (excludes right-side HP & far-left stage icon)
+ * 2) Bottom-left collector number (modern SV / SWSH sets)
+ * 3) Bottom-right collector number (vintage / XY / SM / Base sets)
+ */
 export async function runLocalCardOcr(
   file: File,
-  onProgress?: (pct: number) => void
+  onStatus?: (msg: string) => void
 ): Promise<LocalOcrResult> {
-  const img = await loadImageFromFile(file);
+  onStatus?.('Preparazione motore OCR locale...');
+  const [img, worker] = await Promise.all([loadImageFromFile(file), getWarmWorker()]);
 
-  // Pokémon card layout: name sits in top 20%, collector number sits in bottom 18%
-  const topCanvas = cropRegionToCanvas(img, 0.04, 0.02, 0.92, 0.22);
-  const bottomCanvas = cropRegionToCanvas(img, 0.02, 0.80, 0.96, 0.19);
+  const topCanvas = cropAndEnhance(img, 0.07, 0.02, 0.68, 0.16, false);
+  const bottomLeftCanvas = cropAndEnhance(img, 0.02, 0.85, 0.46, 0.14, true);
+  const bottomRightCanvas = cropAndEnhance(img, 0.52, 0.85, 0.46, 0.14, true);
 
-  const worker = await createWorker('eng+ita', 1, {
-    logger: (m) => {
-      if (m.status === 'recognizing text' && typeof m.progress === 'number') {
-        onProgress?.(Math.round(m.progress * 100));
-      }
-    },
-  });
+  onStatus?.('Lettura nome della carta...');
+  await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
+  const topRes = await worker.recognize(topCanvas);
+  const rawTopText = topRes.data.text || '';
 
-  try {
-    const topRes = await worker.recognize(topCanvas);
-    const bottomRes = await worker.recognize(bottomCanvas);
-    const rawTopText = topRes.data.text || '';
-    const rawBottomText = bottomRes.data.text || '';
+  onStatus?.('Lettura numero edizione...');
+  const blRes = await worker.recognize(bottomLeftCanvas);
+  let rawBottomText = blRes.data.text || '';
+  let guessedNumber = extractCardNumber(rawBottomText);
 
-    return {
-      guessedName: extractCardName(rawTopText),
-      guessedNumber: extractCardNumber(rawBottomText),
-      rawTopText,
-      rawBottomText,
-    };
-  } finally {
-    await worker.terminate();
+  if (!guessedNumber) {
+    const brRes = await worker.recognize(bottomRightCanvas);
+    const brText = brRes.data.text || '';
+    rawBottomText = `${rawBottomText}\n${brText}`.trim();
+    guessedNumber = extractCardNumber(brText);
   }
+
+  return {
+    guessedName: extractCardName(rawTopText),
+    guessedNumber,
+    rawTopText,
+    rawBottomText,
+  };
 }
