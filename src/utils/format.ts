@@ -12,15 +12,70 @@ export function formatMoney(value: number | null | undefined, currency: Currency
   }).format(Number(value));
 }
 
-export function getCardUnitPrice(card: Pick<CardEntry, 'pricing'>, currency: Currency): number | null {
+export const CONDITION_MULTIPLIERS: Record<CardCondition, number> = {
+  Mint: 1.15,
+  NM: 1.0,
+  EX: 0.8,
+  GD: 0.65,
+  LP: 0.5,
+  PL: 0.35,
+  Poor: 0.2,
+};
+
+export const GRADE_MULTIPLIERS: Record<string, number> = {
+  'BGS 10': 3.5,
+  'PSA 10': 2.8,
+  'CGC 10': 2.5,
+  'GRAAD 10': 2.1,
+  'BGS 9.5': 1.85,
+  'GRAAD 9.5': 1.6,
+  'PSA 9': 1.35,
+  'BGS 9': 1.3,
+  'GRAAD 9': 1.2,
+  'PSA 8': 1.05,
+};
+
+export function getPriceMultiplier(condition?: CardCondition, grade?: string): {
+  factor: number;
+  label: string;
+} {
+  const cleanGrade = (grade || '').trim();
+  if (cleanGrade && GRADE_MULTIPLIERS[cleanGrade]) {
+    const f = GRADE_MULTIPLIERS[cleanGrade];
+    return { factor: f, label: `${cleanGrade} (×${f.toFixed(2).replace(/\.00$/, '')})` };
+  }
+  const cond = condition || 'NM';
+  const f = CONDITION_MULTIPLIERS[cond] ?? 1.0;
+  if (f === 1) return { factor: 1, label: 'NM (base)' };
+  const pct = Math.round((f - 1) * 100);
+  return { factor: f, label: `${cond} (${pct > 0 ? '+' : ''}${pct}%)` };
+}
+
+export function getCardBasePrice(
+  card: Pick<CardEntry, 'pricing'>,
+  currency: Currency
+): number | null {
   if (!card.pricing) return null;
   return currency === 'USD' ? card.pricing.usd : card.pricing.eur;
 }
 
-export function getCardTotalValue(card: Pick<CardEntry, 'pricing' | 'quantity'>, currency: Currency): number {
+export function getCardUnitPrice(
+  card: Pick<CardEntry, 'pricing'> & { condition?: CardCondition; grade?: string },
+  currency: Currency
+): number | null {
+  const base = getCardBasePrice(card, currency);
+  if (base === null || base === undefined) return null;
+  const { factor } = getPriceMultiplier(card.condition, card.grade);
+  return Number((base * factor).toFixed(2));
+}
+
+export function getCardTotalValue(
+  card: Pick<CardEntry, 'pricing' | 'quantity' | 'condition' | 'grade'>,
+  currency: Currency
+): number {
   const unit = getCardUnitPrice(card, currency);
   if (!unit) return 0;
-  return unit * (card.quantity || 1);
+  return Number((unit * (card.quantity || 1)).toFixed(2));
 }
 
 export function getPrimaryCardImage(card: Pick<CardEntry, 'photoUrl' | 'officialImage'>, preferOfficial = false): string {

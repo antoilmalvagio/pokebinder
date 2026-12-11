@@ -25,7 +25,13 @@ import type {
   Currency,
   TcgSearchResult,
 } from '../types';
-import { CONDITION_LABELS, formatMoney, LANGUAGE_LABELS, VARIANT_LABELS } from '../utils/format';
+import {
+  CONDITION_LABELS,
+  formatMoney,
+  getPriceMultiplier,
+  LANGUAGE_LABELS,
+  VARIANT_LABELS,
+} from '../utils/format';
 import {
   matchCardRegion,
   preloadVisualDatabase,
@@ -485,11 +491,13 @@ export function ScannerModal({
     }
   };
 
-  const activePrice = liveDetail
+  const basePrice = liveDetail
     ? currency === 'USD'
       ? liveDetail.pricing.usd
       : liveDetail.pricing.eur
     : null;
+  const priceAdj = getPriceMultiplier(condition, grade);
+  const activePrice = basePrice !== null ? Number((basePrice * priceAdj.factor).toFixed(2)) : null;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col">
@@ -759,32 +767,36 @@ export function ScannerModal({
         </div>
       )}
 
-      {/* ==================== BOTTOM SHEET A: CONFIDENT SINGLE CARD (EXACT PULLVUE FLOW!) ==================== */}
+      {/* ==================== BOTTOM SHEET A: CONFIDENT SINGLE CARD (POKÉBINDER THEME) ==================== */}
       {sheetMode === 'single' && selectedCard && (
         <div
-          className="fixed inset-0 z-30 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center"
+          className="fixed inset-0 z-30 flex items-end sm:items-center justify-center"
+          style={{ background: 'var(--modal-backdrop)', backdropFilter: 'blur(8px)' }}
           onClick={resumeNextScan}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-[#16151D] text-white rounded-t-3xl sm:rounded-3xl px-5 pt-3 pb-6 space-y-4 max-h-[94vh] overflow-y-auto shadow-2xl border border-white/10"
+            className="binder-sheet w-full max-w-md rounded-t-3xl sm:rounded-3xl px-5 pt-3 pb-6 space-y-4 max-h-[94vh] overflow-y-auto shadow-2xl"
+            style={{ color: 'var(--text-main)' }}
           >
             {/* Drag Handle */}
-            <div className="w-10 h-1 rounded-full bg-white/25 mx-auto" />
+            <div className="w-10 h-1 rounded-full mx-auto opacity-30" style={{ background: 'var(--text-muted)' }} />
 
-            {/* Top Action Row: "Non è questa carta?" | "Scansiona la prossima" */}
-            <div className="flex items-center justify-between gap-4 text-sm font-bold pt-1">
+            {/* Top Action Row */}
+            <div className="flex items-center justify-between gap-4 text-xs sm:text-sm font-bold pt-1">
               <button
                 type="button"
                 onClick={() => setSheetMode('options')}
-                className="text-indigo-300 hover:text-indigo-200 transition text-left"
+                className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-left"
+                style={{ color: 'var(--accent-blue-from)' }}
               >
                 Non è questa carta?
               </button>
               <button
                 type="button"
                 onClick={resumeNextScan}
-                className="text-indigo-300 hover:text-indigo-200 transition text-right"
+                className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-right"
+                style={{ color: 'var(--text-muted)' }}
               >
                 Scansiona la prossima
               </button>
@@ -796,44 +808,51 @@ export function ScannerModal({
                 onClick={() => {
                   if (capturedPreviewUrl) setShowCapturedPhoto((v) => !v);
                 }}
-                className="w-52 sm:w-56 aspect-[5/7] rounded-2xl overflow-hidden shadow-2xl border border-white/15 relative cursor-pointer bg-white/5"
+                className="pocket-recess p-2 rounded-2xl cursor-pointer"
               >
-                <img
-                  src={
-                    showCapturedPhoto && capturedPreviewUrl
-                      ? capturedPreviewUrl
-                      : liveDetail?.officialImage || selectedCard.officialImage
-                  }
-                  onError={(e) => {
-                    if (!showCapturedPhoto && e.currentTarget.src !== selectedCard.fallbackImage) {
-                      e.currentTarget.src = selectedCard.fallbackImage;
+                <div className="card-sleeve w-48 sm:w-52 aspect-[5/7] relative bg-black/10">
+                  <img
+                    src={
+                      showCapturedPhoto && capturedPreviewUrl
+                        ? capturedPreviewUrl
+                        : liveDetail?.officialImage || selectedCard.officialImage
                     }
-                  }}
-                  alt={selectedCard.name}
-                  className="w-full h-full object-cover"
-                />
-                {capturedPreviewUrl && (
-                  <span className="absolute bottom-2 right-2 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-black/65 text-white backdrop-blur-sm">
-                    {showCapturedPhoto ? 'La tua foto · Tocca per HD' : 'Tocca per tua foto'}
-                  </span>
-                )}
+                    onError={(e) => {
+                      if (!showCapturedPhoto && e.currentTarget.src !== selectedCard.fallbackImage) {
+                        e.currentTarget.src = selectedCard.fallbackImage;
+                      }
+                    }}
+                    alt={selectedCard.name}
+                    className="w-full h-full object-cover"
+                  />
+                  {capturedPreviewUrl && (
+                    <span className="absolute bottom-2 right-2 z-10 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-black/65 text-white backdrop-blur-sm">
+                      {showCapturedPhoto ? 'Tua foto · Tocca per HD' : 'Tocca per tua foto'}
+                    </span>
+                  )}
+                </div>
               </div>
 
-              {/* Card Title + Edition + Live Unlocked Price */}
+              {/* Card Title + Edition + Dynamic Condition/Grade Price */}
               <div className="text-center space-y-0.5 pt-1">
                 <h3 className="font-display text-2xl font-extrabold tracking-tight">
                   {liveDetail?.name || selectedCard.name}
                 </h3>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
                   {liveDetail?.setName || selectedCard.setName} · #{liveDetail?.localId || selectedCard.localId}
                   {liveDetail?.setTotal ? `/${liveDetail.setTotal}` : ''}
                 </p>
-                <div className="pt-1 inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/5 border border-white/10">
-                  <span className="text-[11px] text-slate-400">Cardmarket:</span>
+                <div className="pt-1.5 inline-flex items-center gap-2 px-4 py-1.5 rounded-full pocket-recess">
+                  <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                    {priceAdj.label}:
+                  </span>
                   {loadingPrice ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-300" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--accent-blue-from)' }} />
                   ) : (
-                    <span className="text-sm font-extrabold text-emerald-400 tabular-nums">
+                    <span
+                      className="text-base font-extrabold tabular-nums"
+                      style={{ color: 'var(--accent-blue-from)' }}
+                    >
                       {formatMoney(activePrice, currency)}
                     </span>
                   )}
@@ -841,16 +860,16 @@ export function ScannerModal({
               </div>
             </div>
 
-            {/* Compact Variant / Language / Condition / Album Selectors */}
+            {/* Compact Variant / Language / Condition Selectors */}
             <div className="grid grid-cols-3 gap-2">
               <select
                 aria-label="Variante"
                 value={variant}
                 onChange={(e) => setVariant(e.target.value as CardVariant)}
-                className="px-2.5 py-2 rounded-xl bg-white/10 border border-white/10 text-xs font-semibold text-white focus:outline-none"
+                className="soft-input px-2.5 py-2 rounded-xl text-xs font-semibold"
               >
                 {(Object.keys(VARIANT_LABELS) as CardVariant[]).map((v) => (
-                  <option key={v} value={v} className="bg-slate-900">
+                  <option key={v} value={v}>
                     {VARIANT_LABELS[v]}
                   </option>
                 ))}
@@ -860,10 +879,10 @@ export function ScannerModal({
                 aria-label="Lingua"
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as CardLanguage)}
-                className="px-2.5 py-2 rounded-xl bg-white/10 border border-white/10 text-xs font-semibold text-white focus:outline-none"
+                className="soft-input px-2.5 py-2 rounded-xl text-xs font-semibold"
               >
                 {(Object.keys(LANGUAGE_LABELS) as CardLanguage[]).map((l) => (
-                  <option key={l} value={l} className="bg-slate-900">
+                  <option key={l} value={l}>
                     {LANGUAGE_LABELS[l]}
                   </option>
                 ))}
@@ -873,10 +892,10 @@ export function ScannerModal({
                 aria-label="Condizione"
                 value={condition}
                 onChange={(e) => setCondition(e.target.value as CardCondition)}
-                className="px-2.5 py-2 rounded-xl bg-white/10 border border-white/10 text-xs font-semibold text-white focus:outline-none"
+                className="soft-input px-2.5 py-2 rounded-xl text-xs font-semibold"
               >
                 {(Object.keys(CONDITION_LABELS) as CardCondition[]).map((c) => (
-                  <option key={c} value={c} className="bg-slate-900">
+                  <option key={c} value={c}>
                     {c}
                   </option>
                 ))}
@@ -885,14 +904,14 @@ export function ScannerModal({
 
             {albums.length > 1 && (
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="text-slate-400">Raccoglitore:</span>
+                <span style={{ color: 'var(--text-muted)' }}>Raccoglitore:</span>
                 <select
                   value={albumId}
                   onChange={(e) => setAlbumId(e.target.value)}
-                  className="px-3 py-1.5 rounded-full bg-white/10 border border-white/10 text-xs font-semibold text-white"
+                  className="soft-input px-3 py-1.5 rounded-full text-xs font-semibold"
                 >
                   {albums.map((a) => (
-                    <option key={a.id} value={a.id} className="bg-slate-900">
+                    <option key={a.id} value={a.id}>
                       {a.name}
                     </option>
                   ))}
@@ -900,13 +919,13 @@ export function ScannerModal({
               </div>
             )}
 
-            {/* Optional Share Button + Primary "Aggiungi alla collezione" Pill */}
+            {/* Primary PokéBinder Tactile Actions */}
             <div className="space-y-2.5 pt-1">
               <button
                 type="button"
                 disabled={saving}
                 onClick={handleAddToCollection}
-                className="w-full py-3.5 px-6 rounded-full bg-indigo-400 hover:bg-indigo-300 text-slate-950 font-display font-extrabold text-base inline-flex items-center justify-center gap-2 transition shadow-lg disabled:opacity-50"
+                className="soft-btn-primary w-full py-3.5 px-6 rounded-full font-display font-extrabold text-base inline-flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <PlusCircle className="w-5 h-5" />}
                 <span>
@@ -918,7 +937,8 @@ export function ScannerModal({
                 <button
                   type="button"
                   onClick={() => setShowGradingPicker((v) => !v)}
-                  className="text-xs font-bold text-indigo-300 hover:text-indigo-200 inline-flex items-center gap-1.5"
+                  className="text-xs font-bold inline-flex items-center gap-1.5"
+                  style={{ color: 'var(--accent-blue-from)' }}
                 >
                   <Award className="w-4 h-4" />
                   <span>{grade ? `Gradata: ${grade} (cambia)` : 'Aggiungi carta gradata'}</span>
@@ -935,7 +955,8 @@ export function ScannerModal({
                         })
                         .catch(() => undefined);
                     }}
-                    className="text-xs font-semibold text-slate-300 hover:text-white inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-white/15"
+                    className="soft-pill soft-pill-interactive text-xs font-semibold inline-flex items-center gap-1.5 px-3 py-1 rounded-full"
+                    style={{ color: 'var(--text-muted)' }}
                   >
                     <Share2 className="w-3.5 h-3.5" />
                     <span>Condividi</span>
@@ -950,11 +971,10 @@ export function ScannerModal({
                       key={g || 'none'}
                       type="button"
                       onClick={() => setGrade(g)}
-                      className={`px-2.5 py-1 rounded-full text-xs font-bold border transition ${
-                        grade === g
-                          ? 'bg-indigo-400 text-slate-950 border-indigo-400'
-                          : 'bg-white/5 text-slate-300 border-white/15'
+                      className={`px-2.5 py-1 rounded-full text-xs font-bold transition ${
+                        grade === g ? 'soft-btn-primary' : 'soft-pill'
                       }`}
+                      style={grade === g ? undefined : { color: 'var(--text-muted)' }}
                     >
                       {g || 'Non gradata'}
                     </button>
@@ -966,27 +986,32 @@ export function ScannerModal({
         </div>
       )}
 
-      {/* ==================== BOTTOM SHEET B: UNCERTAIN / MULTIPLE CARD PREVIEWS GRID ==================== */}
+      {/* ==================== BOTTOM SHEET B: UNCERTAIN / MULTIPLE CARD PREVIEWS (POKÉBINDER THEME) ==================== */}
       {sheetMode === 'options' && (
         <div
-          className="fixed inset-0 z-30 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center"
+          className="fixed inset-0 z-30 flex items-end sm:items-center justify-center"
+          style={{ background: 'var(--modal-backdrop)', backdropFilter: 'blur(8px)' }}
           onClick={resumeNextScan}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg bg-[#16151D] text-white rounded-t-3xl sm:rounded-3xl px-5 pt-3 pb-6 space-y-4 max-h-[92vh] flex flex-col shadow-2xl border border-white/10"
+            className="binder-sheet w-full max-w-lg rounded-t-3xl sm:rounded-3xl px-5 pt-3 pb-6 space-y-4 max-h-[92vh] flex flex-col shadow-2xl"
+            style={{ color: 'var(--text-main)' }}
           >
-            <div className="w-10 h-1 rounded-full bg-white/25 mx-auto shrink-0" />
+            <div className="w-10 h-1 rounded-full mx-auto shrink-0 opacity-30" style={{ background: 'var(--text-muted)' }} />
 
             <div className="flex items-center justify-between gap-3 shrink-0">
               <div>
                 <h3 className="font-display text-lg font-extrabold">Quale carta stai inquadrando?</h3>
-                <p className="text-xs text-slate-400">Tocca l’anteprima della carta giusta per confermarla</p>
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Tocca l’anteprima della carta giusta per confermarla
+                </p>
               </div>
               <button
                 type="button"
                 onClick={resumeNextScan}
-                className="text-xs font-bold text-indigo-300 hover:text-indigo-200 shrink-0"
+                className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-xs font-bold shrink-0"
+                style={{ color: 'var(--accent-blue-from)' }}
               >
                 Riscansiona
               </button>
@@ -999,12 +1024,12 @@ export function ScannerModal({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cerca per nome o numero (es. Chandelure 018)..."
-                className="flex-1 px-3.5 py-2 rounded-full bg-white/10 border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
+                className="soft-input flex-1 px-3.5 py-2 rounded-full text-xs"
               />
               <button
                 type="submit"
                 disabled={searchingCatalog}
-                className="px-4 py-2 rounded-full bg-indigo-400 text-slate-950 text-xs font-extrabold"
+                className="soft-btn-primary px-4 py-2 rounded-full text-xs font-extrabold"
               >
                 {searchingCatalog ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Cerca'}
               </button>
@@ -1022,21 +1047,23 @@ export function ScannerModal({
                   }}
                   className="text-left group focus:outline-none"
                 >
-                  <div className="aspect-[5/7] rounded-xl overflow-hidden bg-white/5 border-2 border-transparent group-hover:border-indigo-400 transition relative shadow-md">
-                    <img
-                      src={cand.officialThumb}
-                      onError={(e) => {
-                        if (e.currentTarget.src !== cand.fallbackThumb) {
-                          e.currentTarget.src = cand.fallbackThumb;
-                        }
-                      }}
-                      alt={cand.name}
-                      loading="lazy"
-                      className="w-full h-full object-cover"
-                    />
+                  <div className="pocket-recess p-1 rounded-xl">
+                    <div className="card-sleeve aspect-[5/7] bg-black/10 relative">
+                      <img
+                        src={cand.officialThumb}
+                        onError={(e) => {
+                          if (e.currentTarget.src !== cand.fallbackThumb) {
+                            e.currentTarget.src = cand.fallbackThumb;
+                          }
+                        }}
+                        alt={cand.name}
+                        loading="lazy"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
                   </div>
                   <div className="mt-1.5 text-xs font-bold truncate">{cand.name}</div>
-                  <div className="text-[10px] text-slate-400 truncate">
+                  <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
                     {cand.setName} · #{cand.localId}
                   </div>
                 </button>

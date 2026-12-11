@@ -20,7 +20,10 @@ import {
   CONDITION_LABELS,
   formatMoney,
   formatRelativeDate,
+  getCardBasePrice,
   getCardUnitPrice,
+  getPriceMultiplier,
+  GRADE_MULTIPLIERS,
   LANGUAGE_LABELS,
   VARIANT_LABELS,
 } from '../utils/format';
@@ -50,6 +53,7 @@ export function CardInspectModal({
   const [albumId, setAlbumId] = useState(card.albumId);
   const [variant, setVariant] = useState<CardVariant>(card.variant);
   const [condition, setCondition] = useState<CardCondition>(card.condition);
+  const [grade, setGrade] = useState<string>(card.grade || '');
   const [quantity, setQuantity] = useState(card.quantity);
   const [purchasePrice, setPurchasePrice] = useState(
     card.purchasePrice !== null && card.purchasePrice !== undefined ? String(card.purchasePrice) : ''
@@ -65,7 +69,10 @@ export function CardInspectModal({
     ? card.officialImage || card.photoUrl
     : card.photoUrl || card.officialImage;
 
-  const unitPrice = getCardUnitPrice(card, currency);
+  // Live-adjusted valuation reacts immediately as user changes Condition or Grade!
+  const basePrice = getCardBasePrice(card, currency);
+  const priceAdj = getPriceMultiplier(condition, grade);
+  const unitPrice = getCardUnitPrice({ pricing: card.pricing, condition, grade }, currency);
   const totalValue = (unitPrice || 0) * quantity;
   const parsedPurchase = purchasePrice.trim() !== '' ? Number(purchasePrice) : null;
   const profit =
@@ -130,6 +137,7 @@ export function CardInspectModal({
         albumId,
         variant,
         condition,
+        grade: grade || '',
         quantity,
         purchasePrice: purchasePrice.trim() === '' ? null : Number(purchasePrice),
         notes,
@@ -301,7 +309,7 @@ export function CardInspectModal({
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                      Quotazione Stimata ({VARIANT_LABELS[variant]})
+                      Quotazione Stimata ({VARIANT_LABELS[variant]} · {priceAdj.label})
                     </div>
                     <div
                       className="font-display text-3xl font-extrabold tabular-nums mt-0.5"
@@ -310,6 +318,9 @@ export function CardInspectModal({
                       {formatMoney(unitPrice, currency)}
                     </div>
                     <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-subtle)' }}>
+                      {basePrice !== null && priceAdj.factor !== 1
+                        ? `Base NM: ${formatMoney(basePrice, currency)} · `
+                        : ''}
                       Aggiornato: {formatRelativeDate(card.priceUpdatedAt)}
                       {quantity > 1 && ` · Totale ×${quantity}: ${formatMoney(totalValue, currency)}`}
                     </div>
@@ -425,7 +436,7 @@ export function CardInspectModal({
 
                 <div>
                   <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-                    Condizione
+                    Condizione (aggiorna valore)
                   </label>
                   <select
                     value={condition}
@@ -435,6 +446,24 @@ export function CardInspectModal({
                     {(Object.keys(CONDITION_LABELS) as CardCondition[]).map((c) => (
                       <option key={c} value={c}>
                         {CONDITION_LABELS[c]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
+                    Gradazione (opzionale)
+                  </label>
+                  <select
+                    value={grade}
+                    onChange={(e) => setGrade(e.target.value)}
+                    className="soft-input w-full px-3 py-2 rounded-xl text-xs sm:text-sm"
+                  >
+                    <option value="">Non gradata (usa condizione)</option>
+                    {Object.keys(GRADE_MULTIPLIERS).map((g) => (
+                      <option key={g} value={g}>
+                        {g} (×{GRADE_MULTIPLIERS[g]})
                       </option>
                     ))}
                   </select>
