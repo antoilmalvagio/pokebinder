@@ -1,4 +1,4 @@
-import { Download, Moon, Settings, Sun } from 'lucide-react';
+import { Cloud, CloudOff, Download, Loader2, Moon, Settings, Sun } from 'lucide-react';
 import type { Currency } from '../types';
 import { formatMoney } from '../utils/format';
 
@@ -8,6 +8,8 @@ interface TopBarProps {
   currency: Currency;
   darkMode: boolean;
   showInstallButton: boolean;
+  cloudConnected: boolean;
+  cloudSyncing: boolean;
   onInstallApp: () => void;
   onToggleDark: () => void;
   onToggleCurrency: () => void;
@@ -21,6 +23,8 @@ export function TopBar({
   currency,
   darkMode,
   showInstallButton,
+  cloudConnected,
+  cloudSyncing,
   onInstallApp,
   onToggleDark,
   onToggleCurrency,
@@ -88,6 +92,32 @@ export function TopBar({
               <span className="hidden sm:inline">Installa App</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label={cloudConnected ? 'Cloud Sync attivo' : 'Configura Cloud Sync'}
+            title={
+              cloudConnected
+                ? cloudSyncing
+                  ? 'Sincronizzazione Cloudflare in corso...'
+                  : 'Cloudflare Sync attivo — clicca per gestire'
+                : 'Attiva Cloudflare Cloud Sync'
+            }
+            className="soft-pill soft-pill-interactive w-9 h-9 rounded-full flex items-center justify-center relative"
+            style={{ color: cloudConnected ? '#10b981' : 'var(--text-muted)' }}
+          >
+            {cloudSyncing ? (
+              <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--accent-blue-from)' }} />
+            ) : cloudConnected ? (
+              <>
+                <Cloud className="w-4 h-4" />
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
+              </>
+            ) : (
+              <CloudOff className="w-4 h-4 opacity-70" />
+            )}
+          </button>
 
           <button
             type="button"

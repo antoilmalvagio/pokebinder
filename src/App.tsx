@@ -1,8 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Share, Smartphone, X } from 'lucide-react';
 import { api } from './api';
 import { applyAppUpdate, usePwaInstall } from './hooks/usePwaInstall';
 import type { Album, AlbumTheme, AppSettings, CardEntry, Currency } from './types';
+import {
+  checkCloudAvailable,
+  generateSyncCode,
+  getLastSyncTime,
+  getSavedSyncCode,
+  mergeCollections,
+  normalizeSyncCode,
+  pullFromCloud,
+  pushToCloud,
+  saveSyncCode,
+  setLastSyncTime,
+} from './utils/cloudSync';
 import { getCardTotalValue } from './utils/format';
 import { TopBar } from './components/TopBar';
 import { BottomNav, type MainTab } from './components/BottomNav';
@@ -46,6 +58,16 @@ export default function App() {
   const [installGuideMode, setInstallGuideMode] = useState<'ios' | 'manual' | null>(null);
   const [inspectedCardId, setInspectedCardId] = useState<string | null>(null);
 
+  // Cloudflare D1 Cloud Sync state
+  const [cloudAvailable, setCloudAvailable] = useState(false);
+  const [syncCode, setSyncCode] = useState<string>(getSavedSyncCode);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>(getLastSyncTime);
+  const [cloudError, setCloudError] = useState('');
+  const syncTimerRef = useRef<number | null>(null);
+  const stateRef = useRef({ albums, cards, settings });
+  stateRef.current = { albums, cards, settings };
+
   const { isInstalled, hasUpdate, triggerInstall } = usePwaInstall();
 
   const handleInstallClick = async () => {
@@ -78,16 +100,119 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [inspectedCardId, scannerOpen, settingsOpen, installGuideMode]);
 
+  const scheduleCloudPush = useCallback(
+    (
+      override?: {
+        albums?: Album[];
+        cards?: CardEntry[];
+        settings?: AppSettings;
+      },
+      codeOverride?: string
+    ) => {
+      const activeCode = codeOverride ?? syncCode;
+      if (!activeCode || !cloudAvailable) return;
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+
+      syncTimerRef.current = window.setTimeout(async () => {
+        const snapshot = {
+          albums: override?.albums ?? stateRef.current.albums,
+          cards: override?.cards ?? stateRef.current.cards,
+          settings: override?.settings ?? stateRef.current.settings,
+        };
+        setCloudSyncing(true);
+        setCloudError('');
+        try {
+          const res = await pushToCloud(activeCode, {
+            albums: snapshot.albums,
+            cards: snapshot.cards,
+            settings: snapshot.settings,
+            mode: 'replace',
+          });
+          setLastSyncedAt(res.updatedAt);
+        } catch (err) {
+          setCloudError(err instanceof Error ? err.message : 'Errore sincronizzazione cloud');
+        } finally {
+          setCloudSyncing(false);
+        }
+      }, 650);
+    },
+    [syncCode, cloudAvailable]
+  );
+
   const loadCollection = useCallback(async () => {
     setLoadError('');
     try {
-      const [col, info] = await Promise.all([api.getCollection(), api.getInfo()]);
-      setAlbums(col.albums);
-      setCards(col.cards);
-      setSettings(col.settings);
+      const [col, info, isCloudOk] = await Promise.all([
+        api.getCollection(),
+        api.getInfo(),
+        checkCloudAvailable(),
+      ]);
+      setCloudAvailable(isCloudOk);
+
+      let finalAlbums = col.albums;
+      let finalCards = col.cards;
+      let finalSettings = col.settings;
+
+      // Auto-pull & merge from Cloudflare D1 if user has Cloud Sync enabled
+      const savedCode = getSavedSyncCode();
+      if (isCloudOk && savedCode) {
+        setCloudSyncing(true);
+        try {
+          const remote = await pullFromCloud(savedCode);
+          if (remote.exists) {
+            const merged = mergeCollections(
+              { albums: col.albums, cards: col.cards },
+              { albums: remote.albums, cards: remote.cards }
+            );
+            const nextSettings: AppSettings = {
+              ...col.settings,
+              currency: remote.settings?.currency || col.settings.currency,
+              language: remote.settings?.language || col.settings.language,
+            };
+            await api.importBackup({
+              albums: merged.albums,
+              cards: merged.cards,
+              settings: nextSettings,
+            });
+            finalAlbums = merged.albums;
+            finalCards = merged.cards;
+            finalSettings = nextSettings;
+            if (remote.updatedAt) {
+              setLastSyncTime(remote.updatedAt);
+              setLastSyncedAt(remote.updatedAt);
+            }
+            // If local device had extra offline cards not yet on cloud, push merged state back up
+            if (merged.cards.length > remote.cards.length || merged.albums.length > remote.albums.length) {
+              const pushed = await pushToCloud(savedCode, {
+                albums: merged.albums,
+                cards: merged.cards,
+                settings: nextSettings,
+                mode: 'upsert',
+              });
+              setLastSyncedAt(pushed.updatedAt);
+            }
+          } else if (col.cards.length > 0) {
+            const pushed = await pushToCloud(savedCode, {
+              albums: col.albums,
+              cards: col.cards,
+              settings: col.settings,
+              mode: 'replace',
+            });
+            setLastSyncedAt(pushed.updatedAt);
+          }
+        } catch (err) {
+          setCloudError(err instanceof Error ? err.message : 'Sync cloud temporaneamente non raggiungibile');
+        } finally {
+          setCloudSyncing(false);
+        }
+      }
+
+      setAlbums(finalAlbums);
+      setCards(finalCards);
+      setSettings(finalSettings);
       setLanUrls(info.lanUrls || []);
       setActiveAlbumId((prev) =>
-        prev && col.albums.some((a) => a.id === prev) ? prev : col.albums[0]?.id || ''
+        prev && finalAlbums.some((a) => a.id === prev) ? prev : finalAlbums[0]?.id || ''
       );
     } catch (err) {
       setLoadError(
@@ -102,7 +227,97 @@ export default function App() {
 
   useEffect(() => {
     loadCollection();
+    return () => {
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    };
   }, [loadCollection]);
+
+  const handleEnableNewCloudSync = async (): Promise<string> => {
+    const code = generateSyncCode();
+    setCloudSyncing(true);
+    setCloudError('');
+    try {
+      const pushed = await pushToCloud(code, {
+        albums: stateRef.current.albums,
+        cards: stateRef.current.cards,
+        settings: stateRef.current.settings,
+        mode: 'replace',
+      });
+      saveSyncCode(code);
+      setSyncCode(code);
+      setLastSyncedAt(pushed.updatedAt);
+      return code;
+    } finally {
+      setCloudSyncing(false);
+    }
+  };
+
+  const handleConnectCloudCode = async (rawCode: string): Promise<void> => {
+    const clean = normalizeSyncCode(rawCode);
+    setCloudSyncing(true);
+    setCloudError('');
+    try {
+      const remote = await pullFromCloud(clean);
+      const localSnap = stateRef.current;
+
+      if (remote.exists) {
+        const merged = mergeCollections(
+          { albums: localSnap.albums, cards: localSnap.cards },
+          { albums: remote.albums, cards: remote.cards }
+        );
+        const nextSettings: AppSettings = {
+          ...localSnap.settings,
+          currency: remote.settings?.currency || localSnap.settings.currency,
+          language: remote.settings?.language || localSnap.settings.language,
+        };
+        await api.importBackup({
+          albums: merged.albums,
+          cards: merged.cards,
+          settings: nextSettings,
+        });
+        setAlbums(merged.albums);
+        setCards(merged.cards);
+        setSettings(nextSettings);
+        setActiveAlbumId((prev) =>
+          prev && merged.albums.some((a) => a.id === prev) ? prev : merged.albums[0]?.id || ''
+        );
+
+        const pushed = await pushToCloud(clean, {
+          albums: merged.albums,
+          cards: merged.cards,
+          settings: nextSettings,
+          mode: 'upsert',
+        });
+        setLastSyncedAt(pushed.updatedAt);
+      } else {
+        const pushed = await pushToCloud(clean, {
+          albums: localSnap.albums,
+          cards: localSnap.cards,
+          settings: localSnap.settings,
+          mode: 'replace',
+        });
+        setLastSyncedAt(pushed.updatedAt);
+      }
+
+      saveSyncCode(clean);
+      setSyncCode(clean);
+    } finally {
+      setCloudSyncing(false);
+    }
+  };
+
+  const handleSyncCloudNow = async (): Promise<void> => {
+    if (!syncCode) return;
+    await handleConnectCloudCode(syncCode);
+  };
+
+  const handleDisconnectCloud = () => {
+    saveSyncCode('');
+    setLastSyncTime('');
+    setSyncCode('');
+    setLastSyncedAt('');
+    setCloudError('');
+  };
 
   const currency: Currency = settings.currency || 'EUR';
 
@@ -123,10 +338,12 @@ export default function App() {
 
   const handleToggleCurrency = async () => {
     const next: Currency = currency === 'EUR' ? 'USD' : 'EUR';
-    setSettings((s) => ({ ...s, currency: next }));
+    const nextSettings = { ...settings, currency: next };
+    setSettings(nextSettings);
     try {
       const res = await api.updateSettings({ currency: next });
       setSettings(res.settings);
+      scheduleCloudPush({ settings: res.settings });
     } catch {
       // Keep local choice if network fails transiently
     }
@@ -138,8 +355,10 @@ export default function App() {
     theme: AlbumTheme;
   }) => {
     const created = await api.createAlbum(payload);
-    setAlbums((prev) => [...prev, created]);
+    const nextAlbums = [...albums, created];
+    setAlbums(nextAlbums);
     setActiveAlbumId(created.id);
+    scheduleCloudPush({ albums: nextAlbums });
   };
 
   const handleUpdateAlbum = async (
@@ -147,37 +366,47 @@ export default function App() {
     payload: { name: string; description: string; theme: AlbumTheme }
   ) => {
     const updated = await api.updateAlbum(id, payload);
-    setAlbums((prev) => prev.map((a) => (a.id === id ? updated : a)));
+    const nextAlbums = albums.map((a) => (a.id === id ? updated : a));
+    setAlbums(nextAlbums);
+    scheduleCloudPush({ albums: nextAlbums });
   };
 
   const handleDeleteAlbum = async (id: string) => {
     const res = await api.deleteAlbum(id);
-    setAlbums((prev) => prev.filter((a) => a.id !== id));
-    setCards((prev) =>
-      prev.map((c) => (c.albumId === id ? { ...c, albumId: res.reassignedTo } : c))
-    );
+    const nextAlbums = albums.filter((a) => a.id !== id);
+    const nextCards = cards.map((c) => (c.albumId === id ? { ...c, albumId: res.reassignedTo } : c));
+    setAlbums(nextAlbums);
+    setCards(nextCards);
     if (activeAlbumId === id) {
       setActiveAlbumId(res.reassignedTo);
     }
+    scheduleCloudPush({ albums: nextAlbums, cards: nextCards });
   };
 
   const handleCardAdded = (card: CardEntry) => {
-    setCards((prev) => [card, ...prev]);
+    const nextCards = [card, ...cards];
+    setCards(nextCards);
     setActiveAlbumId(card.albumId);
     setActiveTab('binder');
+    scheduleCloudPush({ cards: nextCards });
   };
 
   const handleCardUpdated = (updated: CardEntry) => {
-    setCards((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+    const nextCards = cards.map((c) => (c.id === updated.id ? updated : c));
+    setCards(nextCards);
+    scheduleCloudPush({ cards: nextCards });
   };
 
   const handleCardDeleted = (cardId: string) => {
-    setCards((prev) => prev.filter((c) => c.id !== cardId));
+    const nextCards = cards.filter((c) => c.id !== cardId);
+    setCards(nextCards);
+    scheduleCloudPush({ cards: nextCards });
   };
 
   const handleRefreshAll = async () => {
     const res = await api.refreshAllPrices();
     setCards(res.cards);
+    scheduleCloudPush({ cards: res.cards });
     return res.updated;
   };
 
@@ -185,6 +414,7 @@ export default function App() {
     if (!activeAlbum) return;
     const res = await api.seedDemoCards(activeAlbum.id);
     setCards(res.cards);
+    scheduleCloudPush({ cards: res.cards });
   };
 
   return (
@@ -195,6 +425,8 @@ export default function App() {
         currency={currency}
         darkMode={darkMode}
         showInstallButton={!isInstalled}
+        cloudConnected={Boolean(syncCode && cloudAvailable)}
+        cloudSyncing={cloudSyncing}
         onInstallApp={handleInstallClick}
         onToggleDark={() => setDarkMode((d) => !d)}
         onToggleCurrency={handleToggleCurrency}
@@ -308,9 +540,24 @@ export default function App() {
         <SettingsModal
           settings={settings}
           lanUrls={lanUrls}
+          cloudAvailable={cloudAvailable}
+          syncCode={syncCode}
+          cloudSyncing={cloudSyncing}
+          lastSyncedAt={lastSyncedAt}
+          cloudError={cloudError}
+          onEnableNewCloudSync={handleEnableNewCloudSync}
+          onConnectCloudCode={handleConnectCloudCode}
+          onSyncCloudNow={handleSyncCloudNow}
+          onDisconnectCloud={handleDisconnectCloud}
           onClose={() => setSettingsOpen(false)}
-          onSettingsUpdated={setSettings}
-          onCollectionReloaded={loadCollection}
+          onSettingsUpdated={(next) => {
+            setSettings(next);
+            scheduleCloudPush({ settings: next });
+          }}
+          onCollectionReloaded={async () => {
+            await loadCollection();
+            scheduleCloudPush();
+          }}
         />
       )}
 
