@@ -4,12 +4,14 @@ import {
   Camera,
   Check,
   Flashlight,
+  HelpCircle,
   Images,
   Loader2,
   PlusCircle,
   RefreshCw,
   Search,
   Share2,
+  Sparkles,
   SwitchCamera,
   Upload,
   X,
@@ -31,10 +33,13 @@ import {
   formatMoney,
   getPriceMultiplier,
   getVariantLabel,
-  isExStampedEraSet,
   LANGUAGE_LABELS,
-  VARIANT_LABELS,
 } from '../utils/format';
+import {
+  detectVariantVisually,
+  getAvailableVariants,
+  getContextualVariantTip,
+} from '../utils/variantDetector';
 import {
   matchCardRegion,
   preloadVisualDatabase,
@@ -126,6 +131,8 @@ export function ScannerModal({
   const [condition, setCondition] = useState<CardCondition>('NM');
   const [grade, setGrade] = useState('');
   const [showGradingPicker, setShowGradingPicker] = useState(false);
+  const [variantAutoReason, setVariantAutoReason] = useState('');
+  const [showVariantTip, setShowVariantTip] = useState(true);
 
   const [saving, setSaving] = useState(false);
   const [addedToast, setAddedToast] = useState('');
@@ -146,22 +153,38 @@ export function ScannerModal({
     };
   }, []);
 
-  // 2. Fetch live Cardmarket EUR / TCGplayer USD details whenever selectedCard changes
+  // 2. Fetch live Cardmarket EUR / TCGplayer USD details & run visual variant detection
   useEffect(() => {
     if (!selectedCard) {
       setLiveDetail(null);
+      setVariantAutoReason('');
       return;
     }
     let cancelled = false;
     setLoadingPrice(true);
+    setVariantAutoReason('');
+
     api
       .getTcgCard(selectedCard.tcgdexId, language)
-      .then((detail) => {
+      .then(async (detail) => {
         if (cancelled) return;
         setLiveDetail(detail);
-        if (detail?.variants) {
-          if (detail.variants.holo && !detail.variants.normal) setVariant('holo');
-          else if (detail.variants.normal && !detail.variants.holo) setVariant('normal');
+        const avail = getAvailableVariants(detail?.variants);
+        const initialDefault: CardVariant = avail.includes('holo') ? 'holo' : avail[0] || 'normal';
+        setVariant(initialDefault);
+
+        if (capturedPreviewUrl && (detail?.officialImage || selectedCard.officialImage)) {
+          const hint = await detectVariantVisually(
+            capturedPreviewUrl,
+            detail?.officialImage || selectedCard.officialImage,
+            detail?.setId,
+            selectedCard.tcgdexId,
+            avail
+          );
+          if (!cancelled && hint.autoDetected) {
+            setVariant(hint.suggestedVariant);
+            if (hint.reason) setVariantAutoReason(hint.reason);
+          }
         }
       })
       .finally(() => {
@@ -170,7 +193,7 @@ export function ScannerModal({
     return () => {
       cancelled = true;
     };
-  }, [selectedCard, language]);
+  }, [selectedCard, language, capturedPreviewUrl]);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -496,6 +519,7 @@ export function ScannerModal({
     }
   };
 
+  const availableVariants = getAvailableVariants(liveDetail?.variants);
   const variantPricing = liveDetail?.pricing
     ? computeClientPrices(liveDetail.pricing, variant)
     : null;
@@ -506,7 +530,12 @@ export function ScannerModal({
     : null;
   const priceAdj = getPriceMultiplier(condition, grade);
   const activePrice = basePrice !== null ? Number((basePrice * priceAdj.factor).toFixed(2)) : null;
-  const isExStamped = isExStampedEraSet(liveDetail?.setId, selectedCard?.tcgdexId);
+  const variantTipText = getContextualVariantTip(
+    liveDetail?.setId,
+    liveDetail?.setName || selectedCard?.setName,
+    selectedCard?.tcgdexId,
+    availableVariants
+  );
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col">
@@ -869,26 +898,91 @@ export function ScannerModal({
               </div>
             </div>
 
-            {/* Compact Variant / Language / Condition Selectors */}
-            <div className="grid grid-cols-3 gap-2">
-              <select
-                aria-label="Variante"
-                value={variant}
-                onChange={(e) => setVariant(e.target.value as CardVariant)}
-                className="soft-input px-2.5 py-2 rounded-xl text-xs font-semibold"
-              >
-                {(Object.keys(VARIANT_LABELS) as CardVariant[]).map((v) => (
-                  <option key={v} value={v}>
-                    {getVariantLabel(v, liveDetail?.setId, selectedCard.tcgdexId)}
-                  </option>
-                ))}
-              </select>
+            {/* Smart Printed-Variants Pills (shows ONLY variants that actually exist + live price per variant!) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-bold" style={{ color: 'var(--text-muted)' }}>
+                  Variante stampata ({availableVariants.length === 1 ? 'unica' : 'scegli o verifica'}):
+                </span>
+                {availableVariants.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowVariantTip((v) => !v)}
+                    className="font-bold inline-flex items-center gap-1"
+                    style={{ color: 'var(--accent-blue-from)' }}
+                  >
+                    <HelpCircle className="w-3.5 h-3.5" />
+                    <span>{showVariantTip ? 'Nascondi aiuto' : 'Come riconoscerla?'}</span>
+                  </button>
+                )}
+              </div>
 
+              <div
+                className={`grid gap-2 ${
+                  availableVariants.length === 1
+                    ? 'grid-cols-1'
+                    : availableVariants.length === 2
+                      ? 'grid-cols-2'
+                      : 'grid-cols-2 sm:grid-cols-3'
+                }`}
+              >
+                {availableVariants.map((v) => {
+                  const isSel = variant === v;
+                  const vp = liveDetail?.pricing ? computeClientPrices(liveDetail.pricing, v) : null;
+                  const vBase = vp ? (currency === 'USD' ? vp.usd : vp.eur) : null;
+                  const vPrice = vBase !== null ? Number((vBase * priceAdj.factor).toFixed(2)) : null;
+                  return (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => {
+                        setVariant(v);
+                        setVariantAutoReason('');
+                      }}
+                      className={`px-3 py-2 rounded-2xl text-left transition flex flex-col justify-between ${
+                        isSel ? 'soft-btn-primary' : 'soft-pill soft-pill-interactive'
+                      }`}
+                    >
+                      <span className="text-[11px] font-bold leading-tight">
+                        {getVariantLabel(v, liveDetail?.setId, selectedCard.tcgdexId)}
+                      </span>
+                      {vPrice !== null && (
+                        <span className="text-xs font-extrabold tabular-nums mt-0.5 opacity-95">
+                          {formatMoney(vPrice, currency)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {variantAutoReason && (
+                <div
+                  className="text-[11px] font-semibold flex items-center gap-1.5 px-1"
+                  style={{ color: 'var(--accent-blue-from)' }}
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>{variantAutoReason}</span>
+                </div>
+              )}
+
+              {showVariantTip && (
+                <div
+                  className="pocket-recess rounded-2xl px-3.5 py-2.5 text-[11px] leading-relaxed"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {variantTipText}
+                </div>
+              )}
+            </div>
+
+            {/* Language & Condition Selectors */}
+            <div className="grid grid-cols-2 gap-2">
               <select
                 aria-label="Lingua"
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as CardLanguage)}
-                className="soft-input px-2.5 py-2 rounded-xl text-xs font-semibold"
+                className="soft-input px-3 py-2 rounded-xl text-xs font-semibold"
               >
                 {(Object.keys(LANGUAGE_LABELS) as CardLanguage[]).map((l) => (
                   <option key={l} value={l}>
@@ -901,22 +995,15 @@ export function ScannerModal({
                 aria-label="Condizione"
                 value={condition}
                 onChange={(e) => setCondition(e.target.value as CardCondition)}
-                className="soft-input px-2.5 py-2 rounded-xl text-xs font-semibold"
+                className="soft-input px-3 py-2 rounded-xl text-xs font-semibold"
               >
                 {(Object.keys(CONDITION_LABELS) as CardCondition[]).map((c) => (
                   <option key={c} value={c}>
-                    {c}
+                    {CONDITION_LABELS[c]}
                   </option>
                 ))}
               </select>
             </div>
-
-            {isExStamped && (
-              <p className="text-[11px] text-center px-2" style={{ color: 'var(--text-muted)' }}>
-                Suggerimento Era EX: se ha il <strong>logo della serie nell’illustrazione</strong> (e il{' '}
-                <strong>nome dorato</strong> sulle Rare), seleziona <strong>Reverse (Timbro Serie / Nome Oro)</strong>!
-              </p>
-            )}
 
             {albums.length > 1 && (
               <div className="flex items-center justify-between gap-2 text-xs">

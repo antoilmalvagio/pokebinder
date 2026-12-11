@@ -16,6 +16,7 @@ import type {
   CardVariant,
   Currency,
 } from '../types';
+import { getContextualVariantTip } from '../utils/variantDetector';
 import { computeClientPrices } from '../utils/clientTcg';
 import {
   CONDITION_LABELS,
@@ -26,7 +27,6 @@ import {
   getPriceMultiplier,
   getVariantLabel,
   GRADE_MULTIPLIERS,
-  isExStampedEraSet,
   LANGUAGE_LABELS,
   VARIANT_LABELS,
 } from '../utils/format';
@@ -439,11 +439,13 @@ export function CardInspectModal({
                       </option>
                     ))}
                   </select>
-                  {isExStampedEraSet(card.setId, card.tcgdexId) && (
-                    <p className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
-                      Se ha il logo del set nel disegno / scritta nome oro → scegli Reverse.
-                    </p>
-                  )}
+                  <p className="text-[10px] mt-1 leading-snug" style={{ color: 'var(--text-muted)' }}>
+                    {getContextualVariantTip(card.setId, card.setName, card.tcgdexId, [
+                      'normal',
+                      'holo',
+                      'reverse',
+                    ])}
+                  </p>
                 </div>
 
                 <div>
