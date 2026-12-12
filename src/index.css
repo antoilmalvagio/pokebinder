@@ -247,3 +247,12 @@ html.dark {
   mix-blend-mode: soft-light;
   transition: opacity 0.2s ease;
 }
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

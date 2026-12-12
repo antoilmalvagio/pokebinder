@@ -21,7 +21,7 @@ const RECORD_BYTES = 48;
 const TCGDEX_ASSETS = 'https://assets.tcgdex.net/';
 
 // [tcgdexId, displayName, setName, localId, primaryImgSuffix, fallbackEnImgSuffix]
-type RawMetaTuple = [string, string, string, string, string, string?];
+export type RawMetaTuple = [string, string, string, string, string, string?];
 
 export interface VisualMatchCandidate {
   tcgdexId: string;
@@ -111,6 +111,11 @@ export function preloadVisualDatabase(): Promise<LoadedVisualDb> {
     });
   }
   return dbPromise;
+}
+
+export async function getVisualCatalogMeta(): Promise<RawMetaTuple[]> {
+  const db = await preloadVisualDatabase();
+  return db.meta;
 }
 
 // Precompute orthonormal 16x16 DCT-II matrix (exact match with Python)

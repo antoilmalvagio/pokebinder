@@ -3,6 +3,8 @@ import {
   Award,
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Flashlight,
   HelpCircle,
   Images,
@@ -11,6 +13,7 @@ import {
   RefreshCw,
   Search,
   Share2,
+  SlidersHorizontal,
   Sparkles,
   SwitchCamera,
   Upload,
@@ -27,6 +30,13 @@ import type {
   Currency,
   TcgSearchResult,
 } from '../types';
+import {
+  CATALOG_ERA_OPTIONS,
+  CATALOG_TYPE_OPTIONS,
+  searchFullCatalog,
+  type CatalogEraFilter,
+  type CatalogTypeFilter,
+} from '../utils/catalogSearch';
 import { computeClientPrices } from '../utils/clientTcg';
 import {
   buildCardmarketUrl,
@@ -61,6 +71,8 @@ interface ScannerModalProps {
 
 type InputMode = 'camera' | 'gallery';
 type SheetMode = 'none' | 'single' | 'options';
+
+const CATALOG_PAGE_SIZE = 24;
 
 const GRADE_OPTIONS = [
   '',
@@ -121,9 +133,18 @@ export function ScannerModal({
   const [liveDetail, setLiveDetail] = useState<TcgSearchResult | null>(null);
   const [loadingPrice, setLoadingPrice] = useState(false);
 
-  // Manual search inside "Non è questa carta?" options sheet
+  // Manual catalog search with Type/Rarity + Era filters & Pagination
   const [searchQuery, setSearchQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<CatalogTypeFilter>('all');
+  const [eraFilter, setEraFilter] = useState<CatalogEraFilter>('all');
+  const [catalogResults, setCatalogResults] = useState<VisualMatchCandidate[]>([]);
+  const [catalogActive, setCatalogActive] = useState(false);
+  const [catalogPage, setCatalogPage] = useState(1);
   const [searchingCatalog, setSearchingCatalog] = useState(false);
+  const [searchAttempted, setSearchAttempted] = useState(false);
+  const searchSeqRef = useRef(0);
+  const galleryScrollRef = useRef<HTMLDivElement>(null);
+  const optionsGridRef = useRef<HTMLDivElement>(null);
 
   // Quick customization before adding
   const [albumId, setAlbumId] = useState(defaultAlbumId);
@@ -573,28 +594,96 @@ export function ScannerModal({
     }
   };
 
+  const runCatalogSearch = useCallback(
+    async (
+      nextQuery: string,
+      nextType: CatalogTypeFilter,
+      nextEra: CatalogEraFilter
+    ) => {
+      const hasCriteria =
+        nextQuery.trim().length > 0 || nextType !== 'all' || nextEra !== 'all';
+      if (!hasCriteria) {
+        setCatalogActive(false);
+        setCatalogResults([]);
+        setCatalogPage(1);
+        setSearchAttempted(false);
+        return;
+      }
+
+      const seq = ++searchSeqRef.current;
+      setSearchingCatalog(true);
+      setCatalogActive(true);
+      setSearchAttempted(true);
+      try {
+        const res = await searchFullCatalog({
+          query: nextQuery,
+          typeFilter: nextType,
+          eraFilter: nextEra,
+        });
+        if (seq !== searchSeqRef.current) return;
+        setCatalogResults(res.items);
+        setCatalogPage(1);
+      } catch {
+        if (seq !== searchSeqRef.current) return;
+        // Fallback to live TCGdex search if local metadata failed to load
+        try {
+          const fallback = await api.searchTcg({ q: nextQuery.trim(), lang: language });
+          if (seq !== searchSeqRef.current) return;
+          setCatalogResults(
+            fallback.results.map((r) => ({
+              tcgdexId: r.tcgdexId,
+              name: r.name,
+              setName: r.setName,
+              localId: r.localId,
+              officialImage: r.officialImage,
+              officialThumb: r.officialThumb || r.officialImage,
+              fallbackImage: r.officialImage,
+              fallbackThumb: r.officialThumb || r.officialImage,
+              score: 100,
+            }))
+          );
+          setCatalogPage(1);
+        } catch {
+          setCatalogResults([]);
+        }
+      } finally {
+        if (seq === searchSeqRef.current) setSearchingCatalog(false);
+      }
+    },
+    [language]
+  );
+
   const handleManualCatalogSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!searchQuery.trim()) return;
-    setSearchingCatalog(true);
-    try {
-      const res = await api.searchTcg({ q: searchQuery.trim(), lang: language });
-      const mapped: VisualMatchCandidate[] = res.results.map((r) => ({
-        tcgdexId: r.tcgdexId,
-        name: r.name,
-        setName: r.setName,
-        localId: r.localId,
-        officialImage: r.officialImage,
-        officialThumb: r.officialThumb || r.officialImage,
-        fallbackImage: r.officialImage,
-        fallbackThumb: r.officialThumb || r.officialImage,
-        score: 100,
-      }));
-      if (mapped.length > 0) {
-        setCandidates(mapped);
-      }
-    } finally {
-      setSearchingCatalog(false);
+    await runCatalogSearch(searchQuery, typeFilter, eraFilter);
+  };
+
+  const handleSelectTypeFilter = (nextType: CatalogTypeFilter) => {
+    setTypeFilter(nextType);
+    void runCatalogSearch(searchQuery, nextType, eraFilter);
+  };
+
+  const handleSelectEraFilter = (nextEra: CatalogEraFilter) => {
+    setEraFilter(nextEra);
+    void runCatalogSearch(searchQuery, typeFilter, nextEra);
+  };
+
+  const handleResetCatalogFilters = () => {
+    setSearchQuery('');
+    setTypeFilter('all');
+    setEraFilter('all');
+    setCatalogResults([]);
+    setCatalogActive(false);
+    setCatalogPage(1);
+    setSearchAttempted(false);
+  };
+
+  const goToCatalogPage = (nextPage: number, target: 'gallery' | 'options') => {
+    setCatalogPage(nextPage);
+    if (target === 'gallery') {
+      galleryScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      optionsGridRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
@@ -603,6 +692,12 @@ export function ScannerModal({
     setShowGradingPicker(false);
     setGrade('');
     setSearchQuery('');
+    setTypeFilter('all');
+    setEraFilter('all');
+    setCatalogResults([]);
+    setCatalogActive(false);
+    setCatalogPage(1);
+    setSearchAttempted(false);
     setSelectedCard(null);
     setLiveDetail(null);
     setCapturedFile(null);
@@ -715,6 +810,26 @@ export function ScannerModal({
     selectedCard?.tcgdexId,
     availableVariants
   );
+
+  // Paginated list for manual catalog search (all matching cards, 24 per page) or camera visual matches
+  const activeResultsList = catalogActive ? catalogResults : candidates;
+  const totalCatalogPages = Math.max(1, Math.ceil(activeResultsList.length / CATALOG_PAGE_SIZE));
+  const safeCatalogPage = Math.min(catalogPage, totalCatalogPages);
+  const pagedResultsList = activeResultsList.slice(
+    (safeCatalogPage - 1) * CATALOG_PAGE_SIZE,
+    safeCatalogPage * CATALOG_PAGE_SIZE
+  );
+  const hasActiveFilters = typeFilter !== 'all' || eraFilter !== 'all';
+
+  const closeSheet = () => {
+    if (inputMode === 'gallery') {
+      setSheetMode('none');
+      setShowGradingPicker(false);
+      setGrade('');
+    } else {
+      resumeNextScan();
+    }
+  };
 
   return (
     <div className="fixed inset-0 h-[100dvh] z-50 bg-slate-950 text-white flex flex-col">
@@ -928,7 +1043,12 @@ export function ScannerModal({
 
       {/* ==================== GALLERY / DIRECT CATALOG SEARCH MODE ==================== */}
       {inputMode === 'gallery' && sheetMode === 'none' && (
-        <div className="flex-1 overflow-y-auto p-5 max-w-xl w-full mx-auto space-y-5">
+        <div
+          ref={galleryScrollRef}
+          className="flex-1 overflow-y-auto px-4 sm:px-5 pt-4 max-w-2xl w-full mx-auto space-y-4"
+          style={{ paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))' }}
+        >
+          {/* Compact Photo Upload Zone */}
           <div
             onClick={() => fileInputRef.current?.click()}
             onDragOver={(e) => e.preventDefault()}
@@ -937,71 +1057,194 @@ export function ScannerModal({
               const f = e.dataTransfer.files?.[0];
               if (f) handleGalleryFile(f);
             }}
-            className="rounded-3xl border-2 border-dashed border-white/20 hover:border-sky-400 bg-white/5 p-10 text-center cursor-pointer space-y-3 transition"
+            className="rounded-2xl border-2 border-dashed border-white/20 hover:border-sky-400 bg-white/5 px-4 py-4 sm:py-6 flex items-center gap-3.5 cursor-pointer transition"
           >
-            <Upload className="w-8 h-8 mx-auto text-sky-400" />
-            <div className="font-display font-extrabold text-base">
-              Scegli o trascina la foto di una carta
+            <div className="w-11 h-11 rounded-2xl bg-sky-500/15 flex items-center justify-center shrink-0">
+              <Upload className="w-5 h-5 text-sky-400" />
             </div>
-            <p className="text-xs text-slate-400">
-              Confronto visivo istantaneo su oltre 22.000 carte Pokémon senza bisogno di OCR
-            </p>
+            <div className="min-w-0 text-left">
+              <div className="font-display font-extrabold text-sm sm:text-base leading-tight">
+                Carica la foto di una carta dalla Galleria
+              </div>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Riconoscimento visivo su 22.000+ carte (anche dentro il raccoglitore)
+              </p>
+            </div>
           </div>
 
-          <form onSubmit={handleManualCatalogSearch} className="space-y-2">
-            <label className="block text-xs font-bold text-slate-400">
-              Oppure cerca una carta per nome o numero:
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Es. Chandelure, Deoxys ex, Charizard 154..."
-                className="flex-1 px-4 py-2.5 rounded-full bg-white/10 border border-white/15 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
-              />
-              <button
-                type="submit"
-                disabled={searchingCatalog}
-                className="px-5 py-2.5 rounded-full bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs inline-flex items-center gap-1.5"
-              >
-                {searchingCatalog ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                <span>Cerca</span>
-              </button>
-            </div>
-          </form>
-
-          {candidates.length > 0 && (
-            <div className="grid grid-cols-3 gap-3 pt-2">
-              {candidates.map((c) => (
+          {/* Full Catalog Search Bar + Type/Rarity & Era Filters */}
+          <div className="space-y-2.5">
+            <form onSubmit={handleManualCatalogSearch} className="space-y-2">
+              <label className="block text-xs font-bold text-slate-300">
+                Cerca manualmente nel catalogo completo (nome, numero o edizione):
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Es. Deoxys, Charizard, Ivysaur 35, EX Smeraldo..."
+                  className="flex-1 min-w-0 px-4 py-2.5 rounded-full bg-white/10 border border-white/15 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
+                />
                 <button
-                  key={c.tcgdexId}
-                  type="button"
-                  onClick={() => {
-                    setSelectedCard(c);
-                    setSheetMode('single');
-                  }}
-                  className="text-left group focus:outline-none"
+                  type="submit"
+                  disabled={searchingCatalog}
+                  className="px-4 sm:px-5 py-2.5 rounded-full bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs inline-flex items-center gap-1.5 shrink-0"
                 >
-                  <div className="aspect-[5/7] rounded-xl overflow-hidden bg-white/5 border border-white/10 group-hover:border-sky-400 transition">
-                    <img
-                      src={c.officialThumb}
-                      onError={(e) => {
-                        if (e.currentTarget.src !== c.fallbackThumb) {
-                          e.currentTarget.src = c.fallbackThumb;
-                        }
-                      }}
-                      alt={c.name}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="mt-1 text-xs font-bold truncate">{c.name}</div>
-                  <div className="text-[10px] text-slate-400 truncate">
-                    {c.setName} · #{c.localId}
-                  </div>
+                  {searchingCatalog ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                  <span>Cerca</span>
                 </button>
-              ))}
+              </div>
+            </form>
+
+            {/* Filter Row 1: Tipologia / Rarità */}
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-400">
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>Tipologia / Rarità:</span>
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                {CATALOG_TYPE_OPTIONS.map((opt) => {
+                  const active = typeFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSelectTypeFilter(opt.id)}
+                      className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap transition shrink-0 ${
+                        active
+                          ? 'bg-sky-400 text-slate-950'
+                          : 'bg-white/10 text-slate-200 hover:bg-white/15'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+
+            {/* Filter Row 2: Era / Periodo */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              {CATALOG_ERA_OPTIONS.map((opt) => {
+                const active = eraFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleSelectEraFilter(opt.id)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition shrink-0 border ${
+                      active
+                        ? 'bg-amber-400/20 border-amber-400 text-amber-200'
+                        : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Results Summary Bar */}
+          {(activeResultsList.length > 0 || searchAttempted || searchingCatalog) && (
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-300 pt-0.5">
+              <span>
+                {searchingCatalog ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+                    Ricerca nel catalogo...
+                  </span>
+                ) : activeResultsList.length > 0 ? (
+                  <>
+                    <strong className="text-white">{activeResultsList.length}</strong>{' '}
+                    {activeResultsList.length === 1 ? 'carta trovata' : 'carte trovate'}
+                    {totalCatalogPages > 1 && (
+                      <span className="text-slate-400">
+                        {' '}· Pagina {safeCatalogPage} di {totalCatalogPages}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  'Nessuna carta trovata con questi filtri'
+                )}
+              </span>
+
+              {(hasActiveFilters || searchQuery.trim()) && (
+                <button
+                  type="button"
+                  onClick={handleResetCatalogFilters}
+                  className="text-[11px] font-bold text-sky-400 hover:text-sky-300 shrink-0"
+                >
+                  Azzera filtri
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Paginated 3-column Visual Grid */}
+          {pagedResultsList.length > 0 && (
+            <>
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 sm:gap-3">
+                {pagedResultsList.map((c) => (
+                  <button
+                    key={c.tcgdexId}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCard(c);
+                      setSheetMode('single');
+                    }}
+                    className="text-left group focus:outline-none"
+                  >
+                    <div className="aspect-[5/7] rounded-xl overflow-hidden bg-white/5 border border-white/10 group-hover:border-sky-400 transition">
+                      <img
+                        src={c.officialThumb}
+                        onError={(e) => {
+                          if (e.currentTarget.src !== c.fallbackThumb) {
+                            e.currentTarget.src = c.fallbackThumb;
+                          }
+                        }}
+                        alt={c.name}
+                        loading="lazy"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="mt-1 text-xs font-bold truncate">{c.name}</div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {c.setName} · #{c.localId}
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              {totalCatalogPages > 1 && (
+                <div className="flex items-center justify-between gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={safeCatalogPage <= 1}
+                    onClick={() => goToCatalogPage(safeCatalogPage - 1, 'gallery')}
+                    className="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 disabled:opacity-35 text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>Prec</span>
+                  </button>
+
+                  <span className="text-xs font-bold text-slate-300 tabular-nums">
+                    Pagina {safeCatalogPage} / {totalCatalogPages}
+                  </span>
+
+                  <button
+                    type="button"
+                    disabled={safeCatalogPage >= totalCatalogPages}
+                    onClick={() => goToCatalogPage(safeCatalogPage + 1, 'gallery')}
+                    className="px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 disabled:opacity-35 text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <span>Succ</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
@@ -1011,7 +1254,7 @@ export function ScannerModal({
         <div
           className="fixed inset-0 z-30 flex items-end sm:items-center justify-center"
           style={{ background: 'var(--modal-backdrop)' }}
-          onClick={resumeNextScan}
+          onClick={closeSheet}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1315,87 +1558,200 @@ export function ScannerModal({
         <div
           className="fixed inset-0 z-30 flex items-end sm:items-center justify-center"
           style={{ background: 'var(--modal-backdrop)' }}
-          onClick={resumeNextScan}
+          onClick={closeSheet}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="binder-sheet w-full max-w-lg rounded-t-3xl sm:rounded-3xl px-4 sm:px-5 pt-3 space-y-3.5 max-h-[90dvh] flex flex-col shadow-2xl"
+            className="binder-sheet w-full max-w-lg rounded-t-3xl sm:rounded-3xl px-4 sm:px-5 pt-3 space-y-2.5 max-h-[92dvh] flex flex-col shadow-2xl"
             style={{
               color: 'var(--text-main)',
-              paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))',
+              paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
             }}
           >
             <div className="w-10 h-1 rounded-full mx-auto shrink-0 opacity-30" style={{ background: 'var(--text-muted)' }} />
 
-            <div className="flex items-center justify-between gap-3 shrink-0">
-              <div>
-                <h3 className="font-display text-lg font-extrabold">Quale carta stai inquadrando?</h3>
-                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  Tocca l’anteprima della carta giusta per confermarla
+            <div className="flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="font-display text-base sm:text-lg font-extrabold truncate">
+                  {catalogActive ? 'Risultati catalogo' : 'Quale carta stai inquadrando?'}
+                </h3>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  {catalogActive
+                    ? `${activeResultsList.length} ${activeResultsList.length === 1 ? 'carta' : 'carte'} · Pagina ${safeCatalogPage}/${totalCatalogPages}`
+                    : 'Tocca l’anteprima giusta o cerca manualmente qui sotto'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={resumeNextScan}
-                className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-xs font-bold shrink-0"
-                style={{ color: 'var(--accent-blue-from)' }}
-              >
-                Riscansiona
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {catalogActive && candidates.length > 0 && inputMode === 'camera' && (
+                  <button
+                    type="button"
+                    onClick={handleResetCatalogFilters}
+                    className="soft-pill soft-pill-interactive px-2.5 py-1.5 rounded-full text-[11px] font-bold"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    Match camera
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={closeSheet}
+                  className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-xs font-bold"
+                  style={{ color: 'var(--accent-blue-from)' }}
+                >
+                  {inputMode === 'gallery' ? 'Chiudi' : 'Riscansiona'}
+                </button>
+              </div>
             </div>
 
-            {/* Quick filter/search inside options */}
-            <form onSubmit={handleManualCatalogSearch} className="flex gap-2 shrink-0">
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cerca per nome o numero (es. Chandelure 018)..."
-                className="soft-input flex-1 px-3.5 py-2 rounded-full text-xs"
-              />
-              <button
-                type="submit"
-                disabled={searchingCatalog}
-                className="soft-btn-primary px-4 py-2 rounded-full text-xs font-extrabold"
-              >
-                {searchingCatalog ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Cerca'}
-              </button>
-            </form>
+            {/* Quick Search + Type/Rarity & Era Filters inside options sheet */}
+            <div className="space-y-2 shrink-0">
+              <form onSubmit={handleManualCatalogSearch} className="flex gap-2">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Es. Deoxys, Charizard, Ivysaur 35..."
+                  className="soft-input flex-1 min-w-0 px-3.5 py-2 rounded-full text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={searchingCatalog}
+                  className="soft-btn-primary px-4 py-2 rounded-full text-xs font-extrabold shrink-0"
+                >
+                  {searchingCatalog ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Cerca'}
+                </button>
+              </form>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                {CATALOG_TYPE_OPTIONS.map((opt) => {
+                  const active = typeFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSelectTypeFilter(opt.id)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 transition ${
+                        active ? 'soft-btn-primary' : 'soft-pill soft-pill-interactive'
+                      }`}
+                      style={active ? undefined : { color: 'var(--text-muted)' }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                {CATALOG_ERA_OPTIONS.map((opt) => {
+                  const active = eraFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSelectEraFilter(opt.id)}
+                      className={`px-2.5 py-1 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 transition ${
+                        active ? 'soft-btn-primary' : 'pocket-recess'
+                      }`}
+                      style={active ? undefined : { color: 'var(--text-muted)' }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             {/* Visual Grid of Card Previews — just tap to select! */}
-            <div className="overflow-y-auto pr-1 grid grid-cols-3 gap-3">
-              {candidates.map((cand) => (
-                <button
-                  key={cand.tcgdexId}
-                  type="button"
-                  onClick={() => {
-                    setSelectedCard(cand);
-                    setSheetMode('single');
-                  }}
-                  className="text-left group focus:outline-none"
-                >
-                  <div className="pocket-recess p-1 rounded-xl">
-                    <div className="card-sleeve aspect-[5/7] bg-black/10 relative">
-                      <img
-                        src={cand.officialThumb}
-                        onError={(e) => {
-                          if (e.currentTarget.src !== cand.fallbackThumb) {
-                            e.currentTarget.src = cand.fallbackThumb;
-                          }
-                        }}
-                        alt={cand.name}
-                        loading="lazy"
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                  </div>
-                  <div className="mt-1.5 text-xs font-bold truncate">{cand.name}</div>
-                  <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
-                    {cand.setName} · #{cand.localId}
-                  </div>
-                </button>
-              ))}
+            <div ref={optionsGridRef} className="overflow-y-auto overscroll-contain pr-1 flex-1 min-h-0">
+              {searchingCatalog ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+                  <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--accent-blue-from)' }} />
+                  <span>Ricerca nel catalogo completo...</span>
+                </div>
+              ) : pagedResultsList.length === 0 ? (
+                <div className="py-10 text-center space-y-2">
+                  <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                    Nessuna carta trovata con questi filtri.
+                  </p>
+                  {(hasActiveFilters || searchQuery.trim()) && (
+                    <button
+                      type="button"
+                      onClick={handleResetCatalogFilters}
+                      className="soft-pill soft-pill-interactive px-3.5 py-1.5 rounded-full text-xs font-bold"
+                      style={{ color: 'var(--accent-blue-from)' }}
+                    >
+                      Azzera filtri
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-2.5 pb-1">
+                  {pagedResultsList.map((cand) => (
+                    <button
+                      key={cand.tcgdexId}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCard(cand);
+                        setSheetMode('single');
+                      }}
+                      className="text-left group focus:outline-none"
+                    >
+                      <div className="pocket-recess p-1 rounded-xl">
+                        <div className="card-sleeve aspect-[5/7] bg-black/10 relative">
+                          <img
+                            src={cand.officialThumb}
+                            onError={(e) => {
+                              if (e.currentTarget.src !== cand.fallbackThumb) {
+                                e.currentTarget.src = cand.fallbackThumb;
+                              }
+                            }}
+                            alt={cand.name}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      </div>
+                      <div className="mt-1.5 text-xs font-bold truncate">{cand.name}</div>
+                      <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
+                        {cand.setName} · #{cand.localId}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
+
+            {/* Pagination Footer inside Options Sheet */}
+            {totalCatalogPages > 1 && (
+              <div
+                className="flex items-center justify-between gap-2 pt-2 border-t shrink-0"
+                style={{ borderColor: 'var(--divider)' }}
+              >
+                <button
+                  type="button"
+                  disabled={safeCatalogPage <= 1}
+                  onClick={() => goToCatalogPage(safeCatalogPage - 1, 'options')}
+                  className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1 disabled:opacity-35"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Prec</span>
+                </button>
+
+                <span className="text-xs font-bold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  Pagina {safeCatalogPage} / {totalCatalogPages}
+                </span>
+
+                <button
+                  type="button"
+                  disabled={safeCatalogPage >= totalCatalogPages}
+                  onClick={() => goToCatalogPage(safeCatalogPage + 1, 'options')}
+                  className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1 disabled:opacity-35"
+                >
+                  <span>Succ</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

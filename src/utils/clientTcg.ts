@@ -240,48 +240,67 @@ export async function searchClientTcg({
   let candidates: any[] = [];
   let usedLang: CardLanguage = lang;
 
+  // Merge Italian + English search lists so vintage 2002-2007 EX/e-Card sets (missing in TCGdex IT) are always included
+  const seenIds = new Set<string>();
+  const addUnique = (rows: unknown) => {
+    if (!Array.isArray(rows)) return;
+    for (const row of rows) {
+      if (row && typeof row === 'object' && 'id' in row) {
+        const cid = String((row as { id: string }).id);
+        if (!seenIds.has(cid)) {
+          seenIds.add(cid);
+          candidates.push(row);
+        }
+      }
+    }
+  };
+
   if (inferredName && inferredNum) {
-    candidates = (await fetchJson(buildUrl(lang, inferredName, inferredNum))) || [];
+    addUnique(await fetchJson(buildUrl(lang, inferredName, inferredNum)));
     if (candidates.length === 0 && /^\d+$/.test(inferredNum)) {
-      candidates = (await fetchJson(buildUrl(lang, inferredName, inferredNum.padStart(3, '0')))) || [];
+      addUnique(await fetchJson(buildUrl(lang, inferredName, inferredNum.padStart(3, '0'))));
+    }
+    if (lang !== 'en') {
+      addUnique(await fetchJson(buildUrl('en', inferredName, inferredNum)));
     }
   }
   if (candidates.length === 0 && inferredName) {
-    candidates = (await fetchJson(buildUrl(lang, inferredName, ''))) || [];
+    addUnique(await fetchJson(buildUrl(lang, inferredName, '')));
+    if (lang !== 'en') {
+      addUnique(await fetchJson(buildUrl('en', inferredName, '')));
+    }
   }
   if (candidates.length === 0 && inferredNum) {
-    candidates = (await fetchJson(buildUrl(lang, '', inferredNum))) || [];
+    addUnique(await fetchJson(buildUrl(lang, '', inferredNum)));
+    if (lang !== 'en') {
+      addUnique(await fetchJson(buildUrl('en', '', inferredNum)));
+    }
   }
-
-  if (candidates.length === 0 && lang !== 'en') {
-    usedLang = 'en';
-    if (inferredName && inferredNum) {
-      candidates = (await fetchJson(buildUrl('en', inferredName, inferredNum))) || [];
-    }
-    if (candidates.length === 0 && inferredName) {
-      candidates = (await fetchJson(buildUrl('en', inferredName, ''))) || [];
-    }
-    if (candidates.length === 0 && inferredNum) {
-      candidates = (await fetchJson(buildUrl('en', '', inferredNum))) || [];
-    }
+  if (candidates.length > 0 && lang !== 'en') {
+    usedLang = lang;
   }
 
   if (!Array.isArray(candidates) || candidates.length === 0) return [];
 
+  const lowerName = inferredName.toLowerCase();
   const scored = candidates
     .filter((c) => c && c.id)
     .map((c) => {
       let score = 0;
       const cNum = normalizeLocalId(c.localId);
+      const cName = String(c.name || '').toLowerCase();
       if (inferredNum && cNum === inferredNum) score += 100;
-      if (inferredName && c.name?.toLowerCase() === inferredName.toLowerCase()) score += 40;
-      if (inferredName && c.name?.toLowerCase().startsWith(inferredName.toLowerCase())) score += 20;
+      if (lowerName && (cName === lowerName || cName.startsWith(`${lowerName} `) || cName.startsWith(`${lowerName}-`))) {
+        score += 40;
+      } else if (lowerName && cName.startsWith(lowerName)) {
+        score += 22;
+      }
       if (c.image) score += 15;
       return { card: c, score };
     })
     .sort((a, b) => b.score - a.score);
 
-  const slice = scored.slice(0, Math.min(limit, 14)).map((s) => s.card);
+  const slice = scored.slice(0, Math.min(limit, 24)).map((s) => s.card);
   const detailed = await Promise.all(slice.map((c) => getClientCardDetail(c.id, usedLang)));
 
   const cleanSet = setName.trim().toLowerCase();
