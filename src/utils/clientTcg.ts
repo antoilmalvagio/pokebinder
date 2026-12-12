@@ -36,6 +36,65 @@ function normalizeImageUrl(imageBase: unknown, quality = 'high'): string {
   return `${imageBase}/${quality}.webp`;
 }
 
+function positiveNum(v: unknown): number | null {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * Guards against corrupted Cardmarket `trend` glitches in TCGdex feeds (e.g. `ex3-91 Golem ex`
+ * reporting `trend: 0.02` while `low: 4.90`, `avg: 34.80`, `avg7: 34.80`, `avg30: 73.29`, and
+ * `TCGplayer: $82.93`), as well as 1-off extreme graded-sale spikes in `trend`.
+ */
+function pickRobustCardmarketEur(
+  trend: number | null,
+  avg: number | null,
+  avg7: number | null,
+  avg30: number | null,
+  low: number | null,
+  tcgUsdRef: number | null
+): number | null {
+  const avgs = [avg, avg7, avg30].filter((x): x is number => x !== null && x > 0).sort((a, b) => a - b);
+  const medianAvg =
+    avgs.length === 0
+      ? null
+      : avgs.length % 2 === 1
+        ? avgs[Math.floor(avgs.length / 2)]
+        : 0.5 * (avgs[avgs.length / 2 - 1] + avgs[avgs.length / 2]);
+
+  if (trend !== null && trend > 0) {
+    const absurdlyLowVsLow = low !== null && low >= 0.5 && trend < low * 0.45;
+    const absurdlyLowVsAvg = medianAvg !== null && medianAvg >= 1.0 && trend < medianAvg * 0.22;
+    const absurdlyLowVsTcg = tcgUsdRef !== null && tcgUsdRef >= 5.0 && trend < tcgUsdRef * 0.05;
+    const absurdlyHighSpike =
+      medianAvg !== null &&
+      medianAvg >= 5.0 &&
+      trend > medianAvg * 4.5 &&
+      (tcgUsdRef === null || trend > tcgUsdRef * 3.0);
+
+    if (!absurdlyLowVsLow && !absurdlyLowVsAvg && !absurdlyLowVsTcg && !absurdlyHighSpike) {
+      return trend;
+    }
+  }
+
+  if (medianAvg !== null && medianAvg > 0) {
+    // Also sanity-check if Cardmarket avg itself is a <0.05 glitch against a high TCGplayer price
+    if (tcgUsdRef !== null && tcgUsdRef >= 10 && medianAvg < 0.15) {
+      return Number((tcgUsdRef * 0.92).toFixed(2));
+    }
+    return Number(medianAvg.toFixed(2));
+  }
+
+  if (low !== null && low > 0) {
+    if (tcgUsdRef !== null && tcgUsdRef >= 10 && low < 0.15) {
+      return Number((tcgUsdRef * 0.92).toFixed(2));
+    }
+    return low;
+  }
+
+  return trend;
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function computeClientPrices(pricing: any, variant: CardVariant = 'normal'): CardPricing {
   const cm = pricing?.cardmarket || null;
@@ -70,12 +129,28 @@ export function computeClientPrices(pricing: any, variant: CardVariant = 'normal
 
   let eur: number | null = null;
   if (cm) {
-    const trendHolo = cm['trend-holo'] ?? cm.trendHolo ?? null;
-    const avgHolo = cm['avg-holo'] ?? cm.avgHolo ?? null;
-    const avg7Holo = cm['avg7-holo'] ?? null;
-    const avg30Holo = cm['avg30-holo'] ?? null;
-    const lowHolo = cm['low-holo'] ?? cm.lowHolo ?? null;
-    const baseEur = cm.trend || cm.avg || cm.avg7 || cm.avg30 || cm.low || null;
+    const trendHolo = positiveNum(cm['trend-holo'] ?? cm.trendHolo);
+    const avgHolo = positiveNum(cm['avg-holo'] ?? cm.avgHolo);
+    const avg7Holo = positiveNum(cm['avg7-holo'] ?? cm.avg7Holo);
+    const avg30Holo = positiveNum(cm['avg30-holo'] ?? cm.avg30Holo);
+    const lowHolo = positiveNum(cm['low-holo'] ?? cm.lowHolo);
+
+    const baseEur = pickRobustCardmarketEur(
+      positiveNum(cm.trend),
+      positiveNum(cm.avg),
+      positiveNum(cm.avg7),
+      positiveNum(cm.avg30),
+      positiveNum(cm.low),
+      usd
+    );
+    const reverseEur = pickRobustCardmarketEur(
+      trendHolo,
+      avgHolo,
+      avg7Holo,
+      avg30Holo,
+      lowHolo,
+      positiveNum(tcgp?.['reverse-holofoil']?.marketPrice)
+    );
 
     if (variant === 'firstEdition') {
       // Cardmarket export lacks a dedicated 1st Edition column: use real TCGplayer 1st Ed quote when available
@@ -88,7 +163,7 @@ export function computeClientPrices(pricing: any, variant: CardVariant = 'normal
       eur = firstEdUsd ? Number((firstEdUsd * 0.92).toFixed(2)) : baseEur;
     } else if (variant === 'reverse') {
       // Cardmarket's `-holo` columns store Reverse Holo / EX-era Stamped Gold-Name Reverse quotes
-      eur = trendHolo || avgHolo || avg7Holo || avg30Holo || lowHolo || null;
+      eur = reverseEur;
       if ((!eur || eur <= 0) && tcgp?.['reverse-holofoil']?.marketPrice) {
         eur = Number((tcgp['reverse-holofoil'].marketPrice * 0.92).toFixed(2));
       }
@@ -107,11 +182,13 @@ export function computeClientPrices(pricing: any, variant: CardVariant = 'normal
     }
 
     if (!eur || eur <= 0) {
-      eur = baseEur || trendHolo || avgHolo || null;
+      eur = baseEur || reverseEur || null;
     }
   }
 
-  if ((!eur || eur <= 0) && usd && usd > 0) eur = Number((usd * 0.92).toFixed(2));
+  // When Cardmarket EU has no data (e.g. vintage Nintendo Black Star Promos), US TCGplayer NM prices
+  // run ~15-25% higher than EU market averages, so apply 0.78 US->EU adjustment.
+  if ((!eur || eur <= 0) && usd && usd > 0) eur = Number((usd * 0.78).toFixed(2));
   if ((!usd || usd <= 0) && eur && eur > 0) usd = Number((eur * 1.09).toFixed(2));
 
   return {

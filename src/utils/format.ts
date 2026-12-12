@@ -16,11 +16,11 @@ export function formatMoney(value: number | null | undefined, currency: Currency
 export const CONDITION_MULTIPLIERS: Record<CardCondition, number> = {
   Mint: 1.15,
   NM: 1.0,
-  EX: 0.8,
-  GD: 0.65,
-  LP: 0.5,
-  PL: 0.35,
-  Poor: 0.2,
+  EX: 0.75,
+  GD: 0.55,
+  LP: 0.42,
+  PL: 0.25,
+  Poor: 0.12,
 };
 
 export const GRADE_MULTIPLIERS: Record<string, number> = {

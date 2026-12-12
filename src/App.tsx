@@ -53,7 +53,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
-  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerMode, setScannerMode] = useState<'camera' | 'gallery' | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [installGuideMode, setInstallGuideMode] = useState<'ios' | 'manual' | null>(null);
   const [inspectedCardId, setInspectedCardId] = useState<string | null>(null);
@@ -91,14 +91,14 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (inspectedCardId) setInspectedCardId(null);
-        else if (scannerOpen) setScannerOpen(false);
+        else if (scannerMode) setScannerMode(null);
         else if (settingsOpen) setSettingsOpen(false);
         else if (installGuideMode) setInstallGuideMode(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inspectedCardId, scannerOpen, settingsOpen, installGuideMode]);
+  }, [inspectedCardId, scannerMode, settingsOpen, installGuideMode]);
 
   const scheduleCloudPush = useCallback(
     (
@@ -476,7 +476,8 @@ export default function App() {
                 currency={currency}
                 onChangeAlbum={setActiveAlbumId}
                 onInspectCard={(c) => setInspectedCardId(c.id)}
-                onOpenScanner={() => setScannerOpen(true)}
+                onOpenScanner={() => setScannerMode('camera')}
+                onOpenManualAdd={() => setScannerMode('gallery')}
                 onSeedDemo={handleSeedDemo}
               />
             )}
@@ -513,17 +514,19 @@ export default function App() {
       <BottomNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        onOpenScanner={() => setScannerOpen(true)}
+        onOpenScanner={() => setScannerMode('camera')}
+        onOpenManualAdd={() => setScannerMode('gallery')}
       />
 
-      {scannerOpen && activeAlbum && (
+      {scannerMode && activeAlbum && (
         <ScannerModal
+          initialMode={scannerMode}
           albums={albums}
           defaultAlbumId={activeAlbum.id}
           defaultLanguage={settings.language}
           currency={currency}
           hasGeminiKey={settings.hasGeminiKey}
-          onClose={() => setScannerOpen(false)}
+          onClose={() => setScannerMode(null)}
           onCardAdded={handleCardAdded}
         />
       )}

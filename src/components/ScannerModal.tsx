@@ -33,8 +33,10 @@ import type {
 import {
   CATALOG_ERA_OPTIONS,
   CATALOG_TYPE_OPTIONS,
+  getCatalogSuggestions,
   searchFullCatalog,
   type CatalogEraFilter,
+  type CatalogSuggestion,
   type CatalogTypeFilter,
 } from '../utils/catalogSearch';
 import { computeClientPrices } from '../utils/clientTcg';
@@ -60,6 +62,7 @@ import {
 } from '../utils/liveVisualIndex';
 
 interface ScannerModalProps {
+  initialMode?: 'camera' | 'gallery';
   albums: Album[];
   defaultAlbumId: string;
   defaultLanguage: CardLanguage;
@@ -89,6 +92,7 @@ const GRADE_OPTIONS = [
 ];
 
 export function ScannerModal({
+  initialMode = 'camera',
   albums,
   defaultAlbumId,
   defaultLanguage,
@@ -107,7 +111,7 @@ export function ScannerModal({
   const recentFramesRef = useRef<VisualMatchCandidate[][]>([]);
   const emptyFramesRef = useRef(0);
 
-  const [inputMode, setInputMode] = useState<InputMode>('camera');
+  const [inputMode, setInputMode] = useState<InputMode>(initialMode);
   const [sheetMode, setSheetMode] = useState<SheetMode>('none');
 
   // Visual database loading state
@@ -133,8 +137,9 @@ export function ScannerModal({
   const [liveDetail, setLiveDetail] = useState<TcgSearchResult | null>(null);
   const [loadingPrice, setLoadingPrice] = useState(false);
 
-  // Manual catalog search with Type/Rarity + Era filters & Pagination
+  // Manual catalog search with Type/Rarity + Era filters, Live Suggestions & Pagination
   const [searchQuery, setSearchQuery] = useState('');
+  const [suggestions, setSuggestions] = useState<CatalogSuggestion[]>([]);
   const [typeFilter, setTypeFilter] = useState<CatalogTypeFilter>('all');
   const [eraFilter, setEraFilter] = useState<CatalogEraFilter>('all');
   const [catalogResults, setCatalogResults] = useState<VisualMatchCandidate[]>([]);
@@ -670,12 +675,56 @@ export function ScannerModal({
 
   const handleResetCatalogFilters = () => {
     setSearchQuery('');
+    setSuggestions([]);
     setTypeFilter('all');
     setEraFilter('all');
     setCatalogResults([]);
     setCatalogActive(false);
     setCatalogPage(1);
     setSearchAttempted(false);
+  };
+
+  // Live type-ahead autocomplete suggestions + debounced instant search as user types
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) {
+      setSuggestions([]);
+      if (trimmed.length === 0 && typeFilter === 'all' && eraFilter === 'all') {
+        setCatalogActive(false);
+        setCatalogResults([]);
+        setSearchAttempted(false);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    getCatalogSuggestions(trimmed, eraFilter, 8)
+      .then((list) => {
+        if (!cancelled) {
+          const lower = trimmed.toLowerCase();
+          setSuggestions(list.filter((s) => s.query.toLowerCase() !== lower));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSuggestions([]);
+      });
+
+    const debounce = window.setTimeout(() => {
+      if (!cancelled) {
+        void runCatalogSearch(trimmed, typeFilter, eraFilter);
+      }
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(debounce);
+    };
+  }, [searchQuery, eraFilter, typeFilter, runCatalogSearch]);
+
+  const handlePickSuggestion = (sugg: CatalogSuggestion) => {
+    setSearchQuery(sugg.query);
+    setSuggestions([]);
+    void runCatalogSearch(sugg.query, typeFilter, eraFilter);
   };
 
   const goToCatalogPage = (nextPage: number, target: 'gallery' | 'options') => {
@@ -772,7 +821,17 @@ export function ScannerModal({
       if (inputMode === 'camera') {
         resumeNextScan();
       } else {
-        onClose();
+        // Stay on "Cerca / Aggiungi" so the user can add multiple cards in a row without reopening!
+        setSheetMode('none');
+        setShowGradingPicker(false);
+        setGrade('');
+        setSelectedCard(null);
+        setLiveDetail(null);
+        setCapturedFile(null);
+        setCapturedPreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return '';
+        });
       }
     } finally {
       setSaving(false);
@@ -862,8 +921,8 @@ export function ScannerModal({
               inputMode === 'gallery' ? 'bg-white text-slate-950' : 'text-white/75'
             }`}
           >
-            <Images className="w-3.5 h-3.5" />
-            <span>Galleria / Cerca</span>
+            <Search className="w-3.5 h-3.5" />
+            <span>Cerca / Aggiungi</span>
           </button>
         </div>
 
@@ -1041,51 +1100,39 @@ export function ScannerModal({
         </div>
       )}
 
-      {/* ==================== GALLERY / DIRECT CATALOG SEARCH MODE ==================== */}
+      {/* ==================== MANUAL CATALOG SEARCH & GALLERY MODE (NO CAMERA NEEDED!) ==================== */}
       {inputMode === 'gallery' && sheetMode === 'none' && (
         <div
           ref={galleryScrollRef}
-          className="flex-1 overflow-y-auto px-4 sm:px-5 pt-4 max-w-2xl w-full mx-auto space-y-4"
+          className="flex-1 overflow-y-auto px-4 sm:px-5 pt-3.5 max-w-2xl w-full mx-auto space-y-3.5"
           style={{ paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))' }}
         >
-          {/* Compact Photo Upload Zone */}
-          <div
-            onClick={() => fileInputRef.current?.click()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              const f = e.dataTransfer.files?.[0];
-              if (f) handleGalleryFile(f);
-            }}
-            className="rounded-2xl border-2 border-dashed border-white/20 hover:border-sky-400 bg-white/5 px-4 py-4 sm:py-6 flex items-center gap-3.5 cursor-pointer transition"
-          >
-            <div className="w-11 h-11 rounded-2xl bg-sky-500/15 flex items-center justify-center shrink-0">
-              <Upload className="w-5 h-5 text-sky-400" />
-            </div>
-            <div className="min-w-0 text-left">
-              <div className="font-display font-extrabold text-sm sm:text-base leading-tight">
-                Carica la foto di una carta dalla Galleria
-              </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                Riconoscimento visivo su 22.000+ carte (anche dentro il raccoglitore)
-              </p>
-            </div>
-          </div>
-
-          {/* Full Catalog Search Bar + Type/Rarity & Era Filters */}
+          {/* Full Catalog Search Bar + Instant Suggestions + Type/Rarity & Era Filters */}
           <div className="space-y-2.5">
-            <form onSubmit={handleManualCatalogSearch} className="space-y-2">
+            <form onSubmit={handleManualCatalogSearch} className="space-y-1.5">
               <label className="block text-xs font-bold text-slate-300">
-                Cerca manualmente nel catalogo completo (nome, numero o edizione):
+                Cerca e aggiungi una carta senza fotocamera:
               </label>
               <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Es. Deoxys, Charizard, Ivysaur 35, EX Smeraldo..."
-                  className="flex-1 min-w-0 px-4 py-2.5 rounded-full bg-white/10 border border-white/15 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
-                />
+                <div className="relative flex-1 min-w-0">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Inizia a scrivere: Golem, Deoxys, Groudon, 35/100..."
+                    className="w-full pl-4 pr-9 py-2.5 rounded-full bg-white/10 border border-white/15 text-base sm:text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-400"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Cancella ricerca"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-300"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
                 <button
                   type="submit"
                   disabled={searchingCatalog}
@@ -1096,6 +1143,28 @@ export function ScannerModal({
                 </button>
               </div>
             </form>
+
+            {/* Live Type-Ahead Autocomplete Suggestions */}
+            {suggestions.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-sky-300 shrink-0">
+                  Suggerimenti:
+                </span>
+                {suggestions.map((s) => (
+                  <button
+                    key={`${s.kind}-${s.label}`}
+                    type="button"
+                    onClick={() => handlePickSuggestion(s)}
+                    className="px-2.5 py-1 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-[11px] font-bold text-sky-100 whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                  >
+                    <span>{s.label}</span>
+                    <span className="text-[10px] text-sky-300/80">
+                      {s.kind === 'set' ? '· Set' : `(${s.count})`}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Filter Row 1: Tipologia / Rarità */}
             <div className="space-y-1.5">
@@ -1145,6 +1214,27 @@ export function ScannerModal({
               })}
             </div>
           </div>
+
+          {/* Compact Optional Gallery Photo Upload Trigger */}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const f = e.dataTransfer.files?.[0];
+              if (f) handleGalleryFile(f);
+            }}
+            className="w-full rounded-2xl border border-dashed border-white/20 hover:border-sky-400 bg-white/[0.04] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Upload className="w-4 h-4 text-sky-400 shrink-0" />
+              <span className="text-xs font-semibold text-slate-300 truncate">
+                Oppure carica una foto dalla Galleria per riconoscerla
+              </span>
+            </div>
+            <Images className="w-4 h-4 text-slate-400 shrink-0" />
+          </button>
 
           {/* Results Summary Bar */}
           {(activeResultsList.length > 0 || searchAttempted || searchingCatalog) && (
@@ -1342,21 +1432,35 @@ export function ScannerModal({
                     </span>
                   )}
                 </div>
-                <div className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
-                  Fonte: Cardmarket EU (via TCGdex) ·{' '}
-                  <a
-                    href={buildCardmarketUrl(
-                      liveDetail?.name || selectedCard.name,
-                      liveDetail?.localId || selectedCard.localId,
-                      language
-                    )}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="underline font-semibold"
-                    style={{ color: 'var(--accent-blue-from)' }}
-                  >
-                    Verifica su Cardmarket ↗
-                  </a>
+                <div className="text-[10px] space-y-1" style={{ color: 'var(--text-subtle)' }}>
+                  <div>
+                    {liveDetail?.pricing?.cardmarket ? (
+                      <span>Fonte: Cardmarket EU (via TCGdex)</span>
+                    ) : (
+                      <span className="font-bold text-amber-600 dark:text-amber-400">
+                        ⚠️ Stima da TCGplayer US (Cardmarket EU non disp. per questo set)
+                      </span>
+                    )}{' '}
+                    ·{' '}
+                    <a
+                      href={buildCardmarketUrl(
+                        liveDetail?.name || selectedCard.name,
+                        liveDetail?.localId || selectedCard.localId,
+                        language
+                      )}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline font-semibold"
+                      style={{ color: 'var(--accent-blue-from)' }}
+                    >
+                      Verifica su Cardmarket ↗
+                    </a>
+                  </div>
+                  {liveDetail && !liveDetail.pricing?.cardmarket && (
+                    <div className="text-[10px] leading-snug text-amber-600/90 dark:text-amber-300/85">
+                      Le Promo vintage US (es. Nintendo Black Star) possono avere quotazioni più alte rispetto al mercato europeo.
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1610,7 +1714,7 @@ export function ScannerModal({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Es. Deoxys, Charizard, Ivysaur 35..."
+                  placeholder="Es. Golem, Deoxys, Ivysaur 35..."
                   className="soft-input flex-1 min-w-0 px-3.5 py-2 rounded-full text-xs"
                 />
                 <button
@@ -1621,6 +1725,22 @@ export function ScannerModal({
                   {searchingCatalog ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Cerca'}
                 </button>
               </form>
+
+              {suggestions.length > 0 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                  {suggestions.map((s) => (
+                    <button
+                      key={`opt-${s.kind}-${s.label}`}
+                      type="button"
+                      onClick={() => handlePickSuggestion(s)}
+                      className="soft-pill soft-pill-interactive px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0"
+                      style={{ color: 'var(--accent-blue-from)' }}
+                    >
+                      {s.label} {s.kind === 'set' ? '· Set' : `(${s.count})`}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
                 {CATALOG_TYPE_OPTIONS.map((opt) => {

@@ -26,6 +26,7 @@ interface BinderViewProps {
   onChangeAlbum: (albumId: string) => void;
   onInspectCard: (card: CardEntry) => void;
   onOpenScanner: () => void;
+  onOpenManualAdd: () => void;
   onSeedDemo: () => Promise<void>;
 }
 
@@ -39,6 +40,7 @@ export function BinderView({
   onChangeAlbum,
   onInspectCard,
   onOpenScanner,
+  onOpenManualAdd,
   onSeedDemo,
 }: BinderViewProps) {
   const [search, setSearch] = useState('');
@@ -186,23 +188,34 @@ export function BinderView({
         </div>
       </div>
 
-      {/* Rounded Search Pill — 16px text on mobile prevents iOS/Android auto-zoom */}
+      {/* Rounded Search Pill + Direct Manual Add Button (no camera needed!) */}
       {(albumCards.length > 0 || search) && (
-        <div className="relative">
-          <Search
-            className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-            style={{ color: 'var(--text-subtle)' }}
-          />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(0);
-            }}
-            placeholder="Cerca tra le tue carte"
-            className="soft-input w-full pl-10 pr-4 py-2.5 rounded-full text-base sm:text-sm"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search
+              className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              style={{ color: 'var(--text-subtle)' }}
+            />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(0);
+              }}
+              placeholder="Cerca tra le tue carte"
+              className="soft-input w-full pl-10 pr-4 py-2.5 rounded-full text-base sm:text-sm"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={onOpenManualAdd}
+            className="soft-btn-primary px-3.5 py-2.5 rounded-full text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0"
+            title="Cerca e aggiungi una carta senza usare la fotocamera"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Aggiungi</span>
+          </button>
         </div>
       )}
 
@@ -218,14 +231,23 @@ export function BinderView({
           </div>
           <div className="max-w-md mx-auto space-y-1.5">
             <h2 className="font-display text-xl font-extrabold">
-              Inquadra una carta per iniziare
+              Aggiungi le tue carte Pokémon
             </h2>
             <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-              Non serve nemmeno scattare la foto: punta la fotocamera sulla carta, PokéBinder la
-              riconosce da oltre 22.000 carte Pokémon e mostra subito valore e anteprima.
+              Cerca manualmente tra oltre 22.000 carte oppure punta la fotocamera per il
+              riconoscimento automatico con quotazioni Cardmarket.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={onOpenManualAdd}
+              className="soft-btn-primary px-6 py-3 rounded-full text-sm font-bold inline-flex items-center gap-2"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Cerca e aggiungi</span>
+            </button>
+
             <button
               type="button"
               onClick={onOpenScanner}
@@ -333,7 +355,7 @@ export function BinderView({
                   <button
                     key={`empty-${idx}`}
                     type="button"
-                    onClick={onOpenScanner}
+                    onClick={onOpenManualAdd}
                     className="group text-left focus:outline-none"
                   >
                     <div className="pocket-recess rounded-xl sm:rounded-2xl p-1 sm:p-2.5">
@@ -342,7 +364,7 @@ export function BinderView({
                         style={{ borderColor: 'var(--divider)', color: 'var(--text-subtle)' }}
                       >
                         <Plus className="w-4 h-4" />
-                        <span className="text-[10px] font-semibold">Scansiona</span>
+                        <span className="text-[10px] font-semibold">Aggiungi</span>
                       </div>
                     </div>
                   </button>

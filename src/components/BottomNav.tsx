@@ -1,4 +1,4 @@
-import { BookOpen, Camera, Layers, TrendingUp } from 'lucide-react';
+import { BookOpen, Camera, Layers, PlusCircle, TrendingUp } from 'lucide-react';
 
 export type MainTab = 'binder' | 'shelf' | 'market';
 
@@ -6,9 +6,15 @@ interface BottomNavProps {
   activeTab: MainTab;
   onSelectTab: (tab: MainTab) => void;
   onOpenScanner: () => void;
+  onOpenManualAdd: () => void;
 }
 
-export function BottomNav({ activeTab, onSelectTab, onOpenScanner }: BottomNavProps) {
+export function BottomNav({
+  activeTab,
+  onSelectTab,
+  onOpenScanner,
+  onOpenManualAdd,
+}: BottomNavProps) {
   return (
     <>
       {/* Native Android Edge-to-Edge Docked Bottom Bar (< 640px) */}
@@ -21,7 +27,7 @@ export function BottomNav({ activeTab, onSelectTab, onOpenScanner }: BottomNavPr
           paddingBottom: 'env(safe-area-inset-bottom)',
         }}
       >
-        <div className="grid grid-cols-4 h-16 items-center px-1">
+        <div className="grid grid-cols-5 h-16 items-center px-0.5">
           <button
             type="button"
             onClick={() => onSelectTab('binder')}
@@ -29,13 +35,25 @@ export function BottomNav({ activeTab, onSelectTab, onOpenScanner }: BottomNavPr
             style={{ color: activeTab === 'binder' ? 'var(--accent-blue-from)' : 'var(--text-muted)' }}
           >
             <span
-              className={`px-3.5 py-1 rounded-full flex items-center justify-center ${
+              className={`px-2.5 py-1 rounded-full flex items-center justify-center ${
                 activeTab === 'binder' ? 'soft-btn-primary' : ''
               }`}
             >
               <Layers className="w-4 h-4" />
             </span>
-            <span className="text-[11px] font-bold leading-none">Collezione</span>
+            <span className="text-[10px] font-bold leading-none">Collezione</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenManualAdd}
+            className="flex flex-col items-center justify-center gap-1 h-full active:scale-95 transition-transform"
+            style={{ color: 'var(--accent-blue-from)' }}
+          >
+            <span className="soft-pill px-2.5 py-1 rounded-full flex items-center justify-center">
+              <PlusCircle className="w-4 h-4" />
+            </span>
+            <span className="text-[10px] font-extrabold leading-none">Aggiungi</span>
           </button>
 
           <button
@@ -44,10 +62,10 @@ export function BottomNav({ activeTab, onSelectTab, onOpenScanner }: BottomNavPr
             className="flex flex-col items-center justify-center gap-1 h-full active:scale-95 transition-transform"
             style={{ color: 'var(--accent-red-from)' }}
           >
-            <span className="soft-btn-crimson px-3.5 py-1 rounded-full flex items-center justify-center">
+            <span className="soft-btn-crimson px-3 py-1 rounded-full flex items-center justify-center">
               <Camera className="w-4 h-4" />
             </span>
-            <span className="text-[11px] font-extrabold leading-none">Scansiona</span>
+            <span className="text-[10px] font-extrabold leading-none">Scansiona</span>
           </button>
 
           <button
@@ -57,13 +75,13 @@ export function BottomNav({ activeTab, onSelectTab, onOpenScanner }: BottomNavPr
             style={{ color: activeTab === 'shelf' ? 'var(--accent-blue-from)' : 'var(--text-muted)' }}
           >
             <span
-              className={`px-3.5 py-1 rounded-full flex items-center justify-center ${
+              className={`px-2.5 py-1 rounded-full flex items-center justify-center ${
                 activeTab === 'shelf' ? 'soft-btn-primary' : ''
               }`}
             >
               <BookOpen className="w-4 h-4" />
             </span>
-            <span className="text-[11px] font-bold leading-none">Album</span>
+            <span className="text-[10px] font-bold leading-none">Album</span>
           </button>
 
           <button
@@ -73,13 +91,13 @@ export function BottomNav({ activeTab, onSelectTab, onOpenScanner }: BottomNavPr
             style={{ color: activeTab === 'market' ? 'var(--accent-blue-from)' : 'var(--text-muted)' }}
           >
             <span
-              className={`px-3.5 py-1 rounded-full flex items-center justify-center ${
+              className={`px-2.5 py-1 rounded-full flex items-center justify-center ${
                 activeTab === 'market' ? 'soft-btn-primary' : ''
               }`}
             >
               <TrendingUp className="w-4 h-4" />
             </span>
-            <span className="text-[11px] font-bold leading-none">Prezzi</span>
+            <span className="text-[10px] font-bold leading-none">Prezzi</span>
           </button>
         </div>
       </nav>
@@ -112,6 +130,16 @@ export function BottomNav({ activeTab, onSelectTab, onOpenScanner }: BottomNavPr
           >
             <BookOpen className="w-4 h-4" />
             <span>Album</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenManualAdd}
+            className="soft-pill soft-pill-interactive px-4 py-2 rounded-full text-sm font-bold inline-flex items-center gap-1.5"
+            style={{ color: 'var(--accent-blue-from)' }}
+          >
+            <PlusCircle className="w-4 h-4" />
+            <span>Cerca / Aggiungi</span>
           </button>
 
           <button

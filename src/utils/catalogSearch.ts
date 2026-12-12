@@ -139,6 +139,100 @@ export interface CatalogSearchResult {
   rarityFilterApplied: boolean;
 }
 
+export interface CatalogSuggestion {
+  label: string;
+  query: string;
+  count: number;
+  kind: 'card' | 'set';
+}
+
+/**
+ * Instant (<1ms) type-ahead autocomplete suggestions across all 22,120 physical cards & sets.
+ * Suggests Pokémon names (including `ex / EX` variants separately!) and matching set names.
+ */
+export async function getCatalogSuggestions(
+  rawQuery: string,
+  eraFilter: CatalogEraFilter = 'all',
+  limit = 8
+): Promise<CatalogSuggestion[]> {
+  const q = rawQuery.trim().toLowerCase();
+  if (q.length < 2) return [];
+
+  const meta = await getVisualCatalogMeta();
+  const nameCounts = new Map<string, { label: string; count: number; starts: boolean; isEx: boolean }>();
+  const setCounts = new Map<string, { label: string; count: number; starts: boolean }>();
+
+  for (let i = 0; i < meta.length; i++) {
+    const [tcgdexId, name, setName] = meta[i];
+    if (POCKET_DIGITAL_RE.test(tcgdexId)) continue;
+    const setId = getSetIdFromCardId(tcgdexId);
+    if (!matchesEra(setId, eraFilter)) continue;
+
+    const nameLower = name.toLowerCase();
+    if (nameLower.includes(q)) {
+      const prev = nameCounts.get(nameLower);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        nameCounts.set(nameLower, {
+          label: name,
+          count: 1,
+          starts: nameLower.startsWith(q),
+          isEx: EX_NAME_RE.test(name),
+        });
+      }
+    }
+
+    const setLower = setName.toLowerCase();
+    if (setLower.includes(q)) {
+      const prev = setCounts.get(setLower);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        setCounts.set(setLower, {
+          label: setName,
+          count: 1,
+          starts: setLower.startsWith(q),
+        });
+      }
+    }
+  }
+
+  const cardSuggs: CatalogSuggestion[] = Array.from(nameCounts.values())
+    .sort((a, b) => {
+      if (a.starts !== b.starts) return a.starts ? -1 : 1;
+      // Keep base Pokémon name and its `ex` version right next to each other at the top
+      const aExact = a.label.toLowerCase() === q ? 1 : 0;
+      const bExact = b.label.toLowerCase() === q ? 1 : 0;
+      if (aExact !== bExact) return bExact - aExact;
+      if (b.count !== a.count) return b.count - a.count;
+      if (a.isEx !== b.isEx) return a.isEx ? -1 : 1;
+      return a.label.localeCompare(b.label, 'it');
+    })
+    .slice(0, Math.max(1, limit - 2))
+    .map((x) => ({
+      label: x.label,
+      query: x.label,
+      count: x.count,
+      kind: 'card',
+    }));
+
+  const setSuggs: CatalogSuggestion[] = Array.from(setCounts.values())
+    .sort((a, b) => {
+      if (a.starts !== b.starts) return a.starts ? -1 : 1;
+      return b.count - a.count;
+    })
+    .slice(0, 2)
+    .map((x) => ({
+      label: x.label,
+      query: x.label,
+      count: x.count,
+      kind: 'set',
+    }));
+
+  return [...cardSuggs, ...setSuggs].slice(0, limit);
+}
+
 /**
  * Searches ALL ~22,120 physical Pokémon TCG cards (IT + EN merged) without the 12-card cutoff,
  * preserving every `ex / EX / ★ / δ / V / GX` variant and supporting Rarity + Era filters.

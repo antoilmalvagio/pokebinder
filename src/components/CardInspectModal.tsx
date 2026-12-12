@@ -339,7 +339,9 @@ export function CardInspectModal({
                     </div>
                     <div className="text-[11px] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5" style={{ color: 'var(--text-subtle)' }}>
                       <span>
-                        Fonte: Cardmarket EU (via TCGdex)
+                        {cm
+                          ? 'Fonte: Cardmarket EU (via TCGdex)'
+                          : 'Stima da TCGplayer US (Cardmarket EU non disp.)'}
                         {basePrice !== null && (priceAdj.factor !== 1 || langAdj.factor !== 1)
                           ? ` · Base NM: ${formatMoney(basePrice, currency)}`
                           : ''}
@@ -370,6 +372,13 @@ export function CardInspectModal({
                     </button>
                   )}
                 </div>
+
+                {/* Notice when Cardmarket EU data is missing (e.g. Nintendo Black Star Promos) */}
+                {!cm && (
+                  <div className="rounded-xl px-3 py-2 text-[11px] leading-snug bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300">
+                    ⚠️ <strong>Cardmarket EU non disponibile</strong> su TCGdex per questa carta/promo: il valore mostrato è una stima da TCGplayer US (spesso più alto del mercato europeo su carte Promo vintage). Usa <strong>Apri su Cardmarket</strong> sopra per verificare le inserzioni reali.
+                  </div>
+                )}
 
                 {/* Cardmarket Granular Breakdown */}
                 {cm && (

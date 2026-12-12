@@ -29,25 +29,55 @@ export function normalizeImageUrl(imageBase, quality = 'high') {
   return `${imageBase}/${quality}.webp`;
 }
 
+function positiveNum(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function pickRobustCardmarketEur(trend, avg, avg7, avg30, low, tcgUsdRef) {
+  const avgs = [avg, avg7, avg30].filter((x) => x !== null && x > 0).sort((a, b) => a - b);
+  const medianAvg =
+    avgs.length === 0
+      ? null
+      : avgs.length % 2 === 1
+        ? avgs[Math.floor(avgs.length / 2)]
+        : 0.5 * (avgs[avgs.length / 2 - 1] + avgs[avgs.length / 2]);
+
+  if (trend !== null && trend > 0) {
+    const absurdlyLowVsLow = low !== null && low >= 0.5 && trend < low * 0.45;
+    const absurdlyLowVsAvg = medianAvg !== null && medianAvg >= 1.0 && trend < medianAvg * 0.22;
+    const absurdlyLowVsTcg = tcgUsdRef !== null && tcgUsdRef >= 5.0 && trend < tcgUsdRef * 0.05;
+    const absurdlyHighSpike =
+      medianAvg !== null &&
+      medianAvg >= 5.0 &&
+      trend > medianAvg * 4.5 &&
+      (tcgUsdRef === null || trend > tcgUsdRef * 3.0);
+
+    if (!absurdlyLowVsLow && !absurdlyLowVsAvg && !absurdlyLowVsTcg && !absurdlyHighSpike) {
+      return trend;
+    }
+  }
+
+  if (medianAvg !== null && medianAvg > 0) {
+    if (tcgUsdRef !== null && tcgUsdRef >= 10 && medianAvg < 0.15) {
+      return Number((tcgUsdRef * 0.92).toFixed(2));
+    }
+    return Number(medianAvg.toFixed(2));
+  }
+
+  if (low !== null && low > 0) {
+    if (tcgUsdRef !== null && tcgUsdRef >= 10 && low < 0.15) {
+      return Number((tcgUsdRef * 0.92).toFixed(2));
+    }
+    return low;
+  }
+
+  return trend;
+}
+
 export function computeCardPrices(pricing, variant = 'normal') {
   const cm = pricing?.cardmarket || null;
   const tcgp = pricing?.tcgplayer || null;
-
-  let eur = null;
-  if (cm) {
-    const trendHolo = cm['trend-holo'] ?? cm.trendHolo ?? null;
-    const avgHolo = cm['avg-holo'] ?? cm.avgHolo ?? null;
-    const avg7Holo = cm['avg7-holo'] ?? null;
-    const avg30Holo = cm['avg30-holo'] ?? null;
-    const lowHolo = cm['low-holo'] ?? cm.lowHolo ?? null;
-
-    if (variant === 'reverse') {
-      eur = trendHolo || avgHolo || avg7Holo || avg30Holo || lowHolo || null;
-    }
-    if (!eur || eur <= 0) {
-      eur = cm.trend || cm.avg || cm.avg7 || cm.avg30 || cm.low || trendHolo || avgHolo || null;
-    }
-  }
 
   let usd = null;
   if (tcgp) {
@@ -74,6 +104,39 @@ export function computeCardPrices(pricing, variant = 'normal') {
           break;
         }
       }
+    }
+  }
+
+  let eur = null;
+  if (cm) {
+    const trendHolo = positiveNum(cm['trend-holo'] ?? cm.trendHolo);
+    const avgHolo = positiveNum(cm['avg-holo'] ?? cm.avgHolo);
+    const avg7Holo = positiveNum(cm['avg7-holo'] ?? cm.avg7Holo);
+    const avg30Holo = positiveNum(cm['avg30-holo'] ?? cm.avg30Holo);
+    const lowHolo = positiveNum(cm['low-holo'] ?? cm.lowHolo);
+
+    const baseEur = pickRobustCardmarketEur(
+      positiveNum(cm.trend),
+      positiveNum(cm.avg),
+      positiveNum(cm.avg7),
+      positiveNum(cm.avg30),
+      positiveNum(cm.low),
+      usd
+    );
+    const reverseEur = pickRobustCardmarketEur(
+      trendHolo,
+      avgHolo,
+      avg7Holo,
+      avg30Holo,
+      lowHolo,
+      positiveNum(tcgp?.['reverse-holofoil']?.marketPrice)
+    );
+
+    if (variant === 'reverse') {
+      eur = reverseEur;
+    }
+    if (!eur || eur <= 0) {
+      eur = baseEur || reverseEur || null;
     }
   }
 
