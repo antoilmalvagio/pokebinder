@@ -66,6 +66,9 @@ export function CardInspectModal({
   const [purchasePrice, setPurchasePrice] = useState(
     card.purchasePrice !== null && card.purchasePrice !== undefined ? String(card.purchasePrice) : ''
   );
+  const [customPrice, setCustomPrice] = useState(
+    card.customPrice !== null && card.customPrice !== undefined ? String(card.customPrice) : ''
+  );
   const [notes, setNotes] = useState(card.notes || '');
 
   const [refreshing, setRefreshing] = useState(false);
@@ -85,8 +88,10 @@ export function CardInspectModal({
   const basePrice = getCardBasePrice({ pricing: effectivePricing }, currency);
   const priceAdj = getPriceMultiplier(condition, grade);
   const langAdj = getLanguageMultiplier(language);
+  const parsedCustomPrice =
+    customPrice.trim() !== '' && !Number.isNaN(Number(customPrice)) ? Number(customPrice) : null;
   const unitPrice = getCardUnitPrice(
-    { pricing: effectivePricing, variant, condition, grade, language },
+    { pricing: effectivePricing, variant, condition, grade, language, customPrice: parsedCustomPrice },
     currency
   );
   const totalValue = (unitPrice || 0) * quantity;
@@ -157,6 +162,7 @@ export function CardInspectModal({
         grade: grade || '',
         quantity,
         purchasePrice: purchasePrice.trim() === '' ? null : Number(purchasePrice),
+        customPrice: customPrice.trim() === '' ? null : Number(customPrice),
         notes,
       });
       onUpdated(updated);
@@ -335,14 +341,18 @@ export function CardInspectModal({
                       className="font-display text-3xl font-extrabold tabular-nums mt-0.5"
                       style={{ color: 'var(--accent-blue-from)' }}
                     >
-                      {formatMoney(unitPrice, currency)}
+                      {unitPrice !== null ? formatMoney(unitPrice, currency) : 'Non disp.'}
                     </div>
                     <div className="text-[11px] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5" style={{ color: 'var(--text-subtle)' }}>
                       <span>
-                        {cm
-                          ? 'Fonte: Cardmarket EU (via TCGdex)'
-                          : 'Stima da TCGplayer US (Cardmarket EU non disp.)'}
-                        {basePrice !== null && (priceAdj.factor !== 1 || langAdj.factor !== 1)
+                        {parsedCustomPrice !== null
+                          ? 'Valore manuale personalizzato'
+                          : unitPrice === null
+                            ? 'Quotazione automatica non disponibile su TCGdex'
+                            : cm
+                              ? 'Fonte: Cardmarket EU (via TCGdex)'
+                              : 'Stima da TCGplayer US (Cardmarket EU non disp.)'}
+                        {parsedCustomPrice === null && basePrice !== null && (priceAdj.factor !== 1 || langAdj.factor !== 1)
                           ? ` · Base NM: ${formatMoney(basePrice, currency)}`
                           : ''}
                       </span>
@@ -373,10 +383,18 @@ export function CardInspectModal({
                   )}
                 </div>
 
-                {/* Notice when Cardmarket EU data is missing (e.g. Nintendo Black Star Promos) */}
-                {!cm && (
+                {/* Notice when Cardmarket EU data is missing (e.g. Gold Stars or Nintendo Black Star Promos) */}
+                {parsedCustomPrice === null && (!cm || unitPrice === null) && (
                   <div className="rounded-xl px-3 py-2 text-[11px] leading-snug bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300">
-                    ⚠️ <strong>Cardmarket EU non disponibile</strong> su TCGdex per questa carta/promo: il valore mostrato è una stima da TCGplayer US (spesso più alto del mercato europeo su carte Promo vintage). Usa <strong>Apri su Cardmarket</strong> sopra per verificare le inserzioni reali.
+                    {unitPrice === null ? (
+                      <>
+                        ⚠️ <strong>Prezzo automatico non disponibile</strong>: carte ultra-rare come le <strong>Gold Star (☆)</strong> o alcune Promo vintage non hanno abbastanza scambi automatici su TCGdex. Verifica le vendite reali su <strong>Cardmarket</strong> sopra e inserisci il tuo <strong>Valore manuale</strong> qui sotto.
+                      </>
+                    ) : (
+                      <>
+                        ⚠️ <strong>Cardmarket EU non disponibile</strong> su TCGdex per questa carta/promo: il valore mostrato è una stima da TCGplayer US (spesso più alto del mercato europeo su Gold Star e Promo vintage). Puoi impostare un <strong>Valore manuale</strong> qui sotto dopo aver verificato su Cardmarket.
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -534,7 +552,7 @@ export function CardInspectModal({
                   </select>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   <div>
                     <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
                       Quantità
@@ -544,6 +562,20 @@ export function CardInspectModal({
                       min={1}
                       value={quantity}
                       onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
+                      className="soft-input w-full px-3 py-2 rounded-xl text-xs sm:text-sm font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
+                      Valore man. ({currency})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      placeholder="Auto"
+                      value={customPrice}
+                      onChange={(e) => setCustomPrice(e.target.value)}
                       className="soft-input w-full px-3 py-2 rounded-xl text-xs sm:text-sm font-mono"
                     />
                   </div>

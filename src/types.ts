@@ -56,6 +56,7 @@ export interface CardEntry {
   wishlist?: boolean;
   quantity: number;
   purchasePrice: number | null;
+  customPrice?: number | null;
   notes: string;
   photoUrl: string;
   officialImage: string;

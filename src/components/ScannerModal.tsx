@@ -1423,22 +1423,32 @@ export function ScannerModal({
                   </span>
                   {loadingPrice ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--accent-blue-from)' }} />
-                  ) : (
+                  ) : activePrice !== null ? (
                     <span
                       className="text-base font-extrabold tabular-nums"
                       style={{ color: 'var(--accent-blue-from)' }}
                     >
                       {formatMoney(activePrice, currency)}
                     </span>
+                  ) : (
+                    <span className="text-xs font-extrabold text-amber-600 dark:text-amber-400">
+                      Valore non disp.
+                    </span>
                   )}
                 </div>
                 <div className="text-[10px] space-y-1" style={{ color: 'var(--text-subtle)' }}>
                   <div>
-                    {liveDetail?.pricing?.cardmarket ? (
+                    {loadingPrice ? (
+                      <span>Caricamento quotazione...</span>
+                    ) : activePrice === null ? (
+                      <span className="font-bold text-amber-600 dark:text-amber-400">
+                        ⚠️ Valore automatico non disponibile su TCGdex
+                      </span>
+                    ) : liveDetail?.pricing?.cardmarket ? (
                       <span>Fonte: Cardmarket EU (via TCGdex)</span>
                     ) : (
                       <span className="font-bold text-amber-600 dark:text-amber-400">
-                        ⚠️ Stima da TCGplayer US (Cardmarket EU non disp. per questo set)
+                        ⚠️ Stima da TCGplayer US (Cardmarket EU non disp.)
                       </span>
                     )}{' '}
                     ·{' '}
@@ -1456,9 +1466,14 @@ export function ScannerModal({
                       Verifica su Cardmarket ↗
                     </a>
                   </div>
-                  {liveDetail && !liveDetail.pricing?.cardmarket && (
+                  {!loadingPrice && liveDetail && activePrice === null && (
                     <div className="text-[10px] leading-snug text-amber-600/90 dark:text-amber-300/85">
-                      Le Promo vintage US (es. Nintendo Black Star) possono avere quotazioni più alte rispetto al mercato europeo.
+                      Carte ultra-rare come le Gold Star (☆) o alcune Promo vintage hanno pochissimi scambi automatici: puoi verificare il valore reale su Cardmarket e inserire una tua stima nella scheda carta.
+                    </div>
+                  )}
+                  {!loadingPrice && liveDetail && activePrice !== null && !liveDetail.pricing?.cardmarket && (
+                    <div className="text-[10px] leading-snug text-amber-600/90 dark:text-amber-300/85">
+                      Le Promo vintage o Gold Star su TCGplayer US possono avere prezzi molto più alti rispetto al mercato europeo.
                     </div>
                   )}
                 </div>

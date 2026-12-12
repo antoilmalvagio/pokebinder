@@ -100,7 +100,12 @@ export function buildCardmarketUrl(
     it: 5,
     ja: 7,
   };
-  const q = [name, localId].filter(Boolean).join(' ').trim();
+  // Strip special Unicode symbols (☆, ★, δ) that break Cardmarket search queries on Gold Star / Delta Species cards
+  const cleanName = String(name || '')
+    .replace(/[★☆δ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const q = [cleanName, localId].filter(Boolean).join(' ').trim();
   const params = new URLSearchParams({
     searchString: q,
     language: String(cmLangIds[language] || 5),
@@ -114,9 +119,18 @@ export function getCardUnitPrice(
     condition?: CardCondition;
     grade?: string;
     language?: CardLanguage;
+    customPrice?: number | null;
   },
   currency: Currency
 ): number | null {
+  if (
+    card.customPrice !== null &&
+    card.customPrice !== undefined &&
+    !Number.isNaN(Number(card.customPrice)) &&
+    Number(card.customPrice) >= 0
+  ) {
+    return Number(Number(card.customPrice).toFixed(2));
+  }
   const base = getCardBasePrice(card, currency);
   if (base === null || base === undefined) return null;
   const { factor: condFactor } = getPriceMultiplier(card.condition, card.grade);
@@ -125,7 +139,10 @@ export function getCardUnitPrice(
 }
 
 export function getCardTotalValue(
-  card: Pick<CardEntry, 'pricing' | 'quantity' | 'variant' | 'condition' | 'grade' | 'language'>,
+  card: Pick<
+    CardEntry,
+    'pricing' | 'quantity' | 'variant' | 'condition' | 'grade' | 'language' | 'customPrice'
+  >,
   currency: Currency
 ): number {
   const unit = getCardUnitPrice(card, currency);

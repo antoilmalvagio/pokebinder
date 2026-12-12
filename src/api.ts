@@ -274,6 +274,10 @@ export const api = {
         card.purchasePrice =
           body.purchasePrice === null || body.purchasePrice === '' ? null : Number(body.purchasePrice);
       }
+      if (body.customPrice !== undefined) {
+        card.customPrice =
+          body.customPrice === null || body.customPrice === '' ? null : Number(body.customPrice);
+      }
       if (typeof body.notes === 'string') card.notes = body.notes.trim();
     }
 
