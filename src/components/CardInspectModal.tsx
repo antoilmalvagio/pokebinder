@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Image as ImageIcon,
   Loader2,
+  Pencil,
   RefreshCw,
   Save,
   Trash2,
@@ -68,6 +69,9 @@ export function CardInspectModal({
   );
   const [customPrice, setCustomPrice] = useState(
     card.customPrice !== null && card.customPrice !== undefined ? String(card.customPrice) : ''
+  );
+  const [editingPrice, setEditingPrice] = useState(
+    card.customPrice !== null && card.customPrice !== undefined
   );
   const [notes, setNotes] = useState(card.notes || '');
 
@@ -170,8 +174,25 @@ export function CardInspectModal({
       });
       onUpdated(updated);
       setFeedback('Modifiche salvate');
+      if (parsedCustomPrice === null) setEditingPrice(false);
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Errore salvataggio');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetAutoPrice = async () => {
+    setCustomPrice('');
+    setEditingPrice(false);
+    setSaving(true);
+    setFeedback('');
+    try {
+      const updated = await api.updateCard(card.id, { customPrice: null });
+      onUpdated(updated);
+      setFeedback('Ripristinato prezzo automatico');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Errore ripristino');
     } finally {
       setSaving(false);
     }
@@ -373,33 +394,50 @@ export function CardInspectModal({
                     </div>
                   </div>
 
-                  {card.tcgdexId && (
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
                     <button
                       type="button"
-                      onClick={handleRefreshPrice}
-                      disabled={refreshing}
-                      className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                      onClick={() => setEditingPrice((v) => !v)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 ${
+                        editingPrice ? 'soft-btn-primary' : 'soft-pill soft-pill-interactive'
+                      }`}
+                      style={editingPrice ? undefined : { color: 'var(--accent-blue-from)' }}
                     >
-                      <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                      <span>Aggiorna</span>
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>{parsedCustomPrice !== null ? 'Modifica' : 'Cambia prezzo'}</span>
                     </button>
-                  )}
+                    {card.tcgdexId && (
+                      <button
+                        type="button"
+                        onClick={handleRefreshPrice}
+                        disabled={refreshing}
+                        className="soft-pill soft-pill-interactive px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                        <span>Aggiorna</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                {/* Notice when Cardmarket EU data is missing + Immediate Inline Manual Value Editor */}
-                {(!cm || unitPrice === null || parsedCustomPrice !== null) && (
+                {/* Inline Manual Price Override (available on ANY card via "Cambia prezzo", or auto-shown when missing!) */}
+                {(editingPrice || !cm || unitPrice === null || parsedCustomPrice !== null) && (
                   <div className="rounded-xl px-3 py-2.5 text-[11px] leading-snug bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300 space-y-2">
                     {parsedCustomPrice !== null ? (
                       <div>
-                        <strong>Valore manuale attivo</strong> ({formatMoney(parsedCustomPrice, currency)}): usato nel valore totale della collezione al posto della stima automatica.
+                        <strong>Valore manuale attivo</strong> ({formatMoney(parsedCustomPrice, currency)}): usato nel totale della collezione al posto della stima automatica.
                       </div>
                     ) : unitPrice === null ? (
                       <div>
-                        ⚠️ <strong>Prezzo automatico non disponibile</strong> (es. Gold Star ☆ o Promo vintage). Inserisci qui il valore verificato su Cardmarket e tocca <strong>Salva</strong>:
+                        ⚠️ <strong>Prezzo automatico non disponibile</strong>. Inserisci il tuo valore e tocca <strong>Salva</strong>:
+                      </div>
+                    ) : !cm ? (
+                      <div>
+                        ⚠️ <strong>Cardmarket EU assente</strong> (stima da TCGplayer US). Puoi impostare il valore europeo reale qui sotto:
                       </div>
                     ) : (
                       <div>
-                        ⚠️ <strong>Cardmarket EU assente</strong> (stima da TCGplayer US). Se il prezzo europeo reale è diverso, inseriscilo qui sotto e tocca <strong>Salva</strong>:
+                        Inserisci il prezzo personalizzato per questa carta (sostituisce la stima di {formatMoney(unitPrice, currency)}):
                       </div>
                     )}
                     <div className="flex items-center gap-2">
@@ -408,7 +446,7 @@ export function CardInspectModal({
                         inputMode="decimal"
                         value={customPrice}
                         onChange={(e) => setCustomPrice(e.target.value)}
-                        placeholder={`Valore manuale (${currency}), es. 25,00`}
+                        placeholder={`Nuovo valore (${currency}), es. 25,00`}
                         className="soft-input flex-1 min-w-0 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-mono font-bold"
                       />
                       <button
@@ -419,11 +457,12 @@ export function CardInspectModal({
                       >
                         Salva
                       </button>
-                      {parsedCustomPrice !== null && (
+                      {(parsedCustomPrice !== null || card.customPrice !== null) && (
                         <button
                           type="button"
-                          onClick={() => setCustomPrice('')}
-                          className="soft-pill px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0"
+                          disabled={saving}
+                          onClick={handleResetAutoPrice}
+                          className="soft-pill px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0 disabled:opacity-50"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           Auto

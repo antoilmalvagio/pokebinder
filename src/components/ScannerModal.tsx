@@ -9,6 +9,7 @@ import {
   HelpCircle,
   Images,
   Loader2,
+  Pencil,
   PlusCircle,
   RefreshCw,
   Search,
@@ -1435,26 +1436,45 @@ export function ScannerModal({
                   {liveDetail?.setName || selectedCard.setName} · #{liveDetail?.localId || selectedCard.localId}
                   {liveDetail?.setTotal ? `/${liveDetail.setTotal}` : ''}
                 </p>
-                <div className="pt-1.5 inline-flex flex-wrap items-center justify-center gap-2 px-4 py-1.5 rounded-full pocket-recess">
-                  <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                    {parsedCustomInput !== null
-                      ? 'Valore manuale:'
-                      : `${priceAdj.label} · ${langAdj.label}:`}
-                  </span>
-                  {loadingPrice ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--accent-blue-from)' }} />
-                  ) : activePrice !== null ? (
-                    <span
-                      className="text-base font-extrabold tabular-nums"
-                      style={{ color: 'var(--accent-blue-from)' }}
-                    >
-                      {formatMoney(activePrice, currency)}
+                <div className="pt-1.5 inline-flex flex-wrap items-center justify-center gap-2">
+                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full pocket-recess">
+                    <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                      {parsedCustomInput !== null
+                        ? 'Valore manuale:'
+                        : `${priceAdj.label} · ${langAdj.label}:`}
                     </span>
-                  ) : (
-                    <span className="text-xs font-extrabold text-amber-600 dark:text-amber-400">
-                      Valore non disp.
-                    </span>
-                  )}
+                    {loadingPrice ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--accent-blue-from)' }} />
+                    ) : activePrice !== null ? (
+                      <span
+                        className="text-base font-extrabold tabular-nums"
+                        style={{ color: 'var(--accent-blue-from)' }}
+                      >
+                        {formatMoney(activePrice, currency)}
+                      </span>
+                    ) : (
+                      <span className="text-xs font-extrabold text-amber-600 dark:text-amber-400">
+                        Valore non disp.
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomPriceField((v) => !v)}
+                    className={`px-3 py-1.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 ${
+                      showCustomPriceField || parsedCustomInput !== null
+                        ? 'soft-btn-primary'
+                        : 'soft-pill soft-pill-interactive'
+                    }`}
+                    style={
+                      showCustomPriceField || parsedCustomInput !== null
+                        ? undefined
+                        : { color: 'var(--accent-blue-from)' }
+                    }
+                  >
+                    <Pencil className="w-3 h-3" />
+                    <span>Cambia prezzo</span>
+                  </button>
                 </div>
                 <div className="text-[10px] space-y-1" style={{ color: 'var(--text-subtle)' }}>
                   <div>
