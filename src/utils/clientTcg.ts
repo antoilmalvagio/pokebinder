@@ -13,6 +13,32 @@ const GEMINI_ENDPOINT =
 const detailCache = new Map<string, { ts: number; data: TcgSearchResult }>();
 const CACHE_TTL_MS = 10 * 60 * 1000;
 
+// Official Cardmarket daily Price Guide supplement for Gold Stars (all 27) & Nintendo Black Star Promos (np-1..40)
+// where TCGdex omits Cardmarket EU mapping (`cardmarket: null`).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let cmVintagePromise: Promise<Record<string, any>> | null = null;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function loadCmVintagePrices(): Promise<Record<string, any>> {
+  if (!cmVintagePromise) {
+    cmVintagePromise = (async () => {
+      // 1) Try live Cloudflare Pages daily-cached endpoint from Cardmarket official S3 Price Guide
+      try {
+        const live = await fetchJson<{ prices?: Record<string, unknown> }>('/api/cm-vintage', 8000);
+        if (live?.prices && Object.keys(live.prices).length > 0) {
+          return live.prices;
+        }
+      } catch {
+        // Fall through to bundled static snapshot
+      }
+      // 2) Fallback to bundled Cardmarket S3 snapshot (works offline & in local dev)
+      const snap = await fetchJson<{ prices?: Record<string, unknown> }>('/cm-vintage-prices.json', 5000);
+      return snap?.prices || {};
+    })().catch(() => ({}));
+  }
+  return cmVintagePromise;
+}
+
 async function fetchJson<T>(url: string, timeoutMs = 10000): Promise<T | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -264,6 +290,18 @@ export async function getClientCardDetail(
     const enRaw = await fetchJson<any>(`${TCGDEX_BASE}/en/cards/${encodeURIComponent(tcgdexId)}`);
     if (enRaw?.pricing) raw.pricing = enRaw.pricing;
     if (!raw.image && enRaw?.image) raw.image = enRaw.image;
+  }
+
+  // Supplement missing Cardmarket EU pricing on Gold Stars & Nintendo Black Star Promos from official Cardmarket Price Guide
+  if (!raw.pricing?.cardmarket) {
+    const vintageMap = await loadCmVintagePrices();
+    const cmFallback = vintageMap[tcgdexId];
+    if (cmFallback) {
+      raw.pricing = {
+        ...(raw.pricing || {}),
+        cardmarket: cmFallback,
+      };
+    }
   }
 
   const formatted = formatCard(raw, resolvedLang);
