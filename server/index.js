@@ -205,6 +205,10 @@ app.post('/api/cards', uploadDisk.single('photo'), (req, res) => {
     grade: body.grade ? String(body.grade).trim() : '',
     quantity: Math.max(1, Number(body.quantity) || 1),
     purchasePrice: body.purchasePrice !== undefined && body.purchasePrice !== '' ? Number(body.purchasePrice) : null,
+    customPrice:
+      body.customPrice !== undefined && body.customPrice !== '' && !Number.isNaN(Number(String(body.customPrice).replace(',', '.')))
+        ? Number(String(body.customPrice).replace(',', '.'))
+        : null,
     notes: String(body.notes || '').trim(),
     photoUrl: req.file ? `/uploads/${req.file.filename}` : body.photoUrl || '',
     officialImage: body.officialImage || '',
@@ -245,6 +249,12 @@ app.patch('/api/cards/:id', uploadDisk.single('photo'), (req, res) => {
   if (body.quantity !== undefined) card.quantity = Math.max(1, Number(body.quantity) || 1);
   if (body.purchasePrice !== undefined) {
     card.purchasePrice = body.purchasePrice === '' || body.purchasePrice === null ? null : Number(body.purchasePrice);
+  }
+  if (body.customPrice !== undefined) {
+    card.customPrice =
+      body.customPrice === '' || body.customPrice === null
+        ? null
+        : Number(String(body.customPrice).replace(',', '.'));
   }
   if (typeof body.notes === 'string') card.notes = body.notes.trim();
 

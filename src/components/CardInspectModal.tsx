@@ -88,8 +88,11 @@ export function CardInspectModal({
   const basePrice = getCardBasePrice({ pricing: effectivePricing }, currency);
   const priceAdj = getPriceMultiplier(condition, grade);
   const langAdj = getLanguageMultiplier(language);
+  const cleanCustomStr = customPrice.trim().replace(',', '.');
   const parsedCustomPrice =
-    customPrice.trim() !== '' && !Number.isNaN(Number(customPrice)) ? Number(customPrice) : null;
+    cleanCustomStr !== '' && !Number.isNaN(Number(cleanCustomStr)) && Number(cleanCustomStr) >= 0
+      ? Number(cleanCustomStr)
+      : null;
   const unitPrice = getCardUnitPrice(
     { pricing: effectivePricing, variant, condition, grade, language, customPrice: parsedCustomPrice },
     currency
@@ -161,8 +164,8 @@ export function CardInspectModal({
         condition,
         grade: grade || '',
         quantity,
-        purchasePrice: purchasePrice.trim() === '' ? null : Number(purchasePrice),
-        customPrice: customPrice.trim() === '' ? null : Number(customPrice),
+        purchasePrice: purchasePrice.trim() === '' ? null : Number(purchasePrice.trim().replace(',', '.')),
+        customPrice: parsedCustomPrice,
         notes,
       });
       onUpdated(updated);
@@ -383,18 +386,50 @@ export function CardInspectModal({
                   )}
                 </div>
 
-                {/* Notice when Cardmarket EU data is missing (e.g. Gold Stars or Nintendo Black Star Promos) */}
-                {parsedCustomPrice === null && (!cm || unitPrice === null) && (
-                  <div className="rounded-xl px-3 py-2 text-[11px] leading-snug bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300">
-                    {unitPrice === null ? (
-                      <>
-                        ⚠️ <strong>Prezzo automatico non disponibile</strong>: carte ultra-rare come le <strong>Gold Star (☆)</strong> o alcune Promo vintage non hanno abbastanza scambi automatici su TCGdex. Verifica le vendite reali su <strong>Cardmarket</strong> sopra e inserisci il tuo <strong>Valore manuale</strong> qui sotto.
-                      </>
+                {/* Notice when Cardmarket EU data is missing + Immediate Inline Manual Value Editor */}
+                {(!cm || unitPrice === null || parsedCustomPrice !== null) && (
+                  <div className="rounded-xl px-3 py-2.5 text-[11px] leading-snug bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300 space-y-2">
+                    {parsedCustomPrice !== null ? (
+                      <div>
+                        <strong>Valore manuale attivo</strong> ({formatMoney(parsedCustomPrice, currency)}): usato nel valore totale della collezione al posto della stima automatica.
+                      </div>
+                    ) : unitPrice === null ? (
+                      <div>
+                        ⚠️ <strong>Prezzo automatico non disponibile</strong> (es. Gold Star ☆ o Promo vintage). Inserisci qui il valore verificato su Cardmarket e tocca <strong>Salva</strong>:
+                      </div>
                     ) : (
-                      <>
-                        ⚠️ <strong>Cardmarket EU non disponibile</strong> su TCGdex per questa carta/promo: il valore mostrato è una stima da TCGplayer US (spesso più alto del mercato europeo su Gold Star e Promo vintage). Puoi impostare un <strong>Valore manuale</strong> qui sotto dopo aver verificato su Cardmarket.
-                      </>
+                      <div>
+                        ⚠️ <strong>Cardmarket EU assente</strong> (stima da TCGplayer US). Se il prezzo europeo reale è diverso, inseriscilo qui sotto e tocca <strong>Salva</strong>:
+                      </div>
                     )}
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={customPrice}
+                        onChange={(e) => setCustomPrice(e.target.value)}
+                        placeholder={`Valore manuale (${currency}), es. 25,00`}
+                        className="soft-input flex-1 min-w-0 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-mono font-bold"
+                      />
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={handleSaveChanges}
+                        className="soft-btn-primary px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 disabled:opacity-50"
+                      >
+                        Salva
+                      </button>
+                      {parsedCustomPrice !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setCustomPrice('')}
+                          className="soft-pill px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          Auto
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -570,9 +605,8 @@ export function CardInspectModal({
                       Valore man. ({currency})
                     </label>
                     <input
-                      type="number"
-                      step="0.01"
-                      min={0}
+                      type="text"
+                      inputMode="decimal"
                       placeholder="Auto"
                       value={customPrice}
                       onChange={(e) => setCustomPrice(e.target.value)}

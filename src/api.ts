@@ -208,6 +208,13 @@ export const api = {
     }
 
     const rawPurchase = String(formData.get('purchasePrice') || '').trim();
+    const rawCustomPrice = String(formData.get('customPrice') || '')
+      .trim()
+      .replace(',', '.');
+    const parsedCustomPrice =
+      rawCustomPrice !== '' && !Number.isNaN(Number(rawCustomPrice))
+        ? Number(rawCustomPrice)
+        : null;
     const card: CardEntry = {
       id: makeClientId('card'),
       albumId: String(formData.get('albumId') || state.albums[0].id),
@@ -225,6 +232,7 @@ export const api = {
       grade: String(formData.get('grade') || '').trim() || undefined,
       quantity: Math.max(1, Number(formData.get('quantity')) || 1),
       purchasePrice: rawPurchase !== '' ? Number(rawPurchase) : null,
+      customPrice: parsedCustomPrice,
       notes: String(formData.get('notes') || '').trim(),
       photoUrl,
       officialImage: String(formData.get('officialImage') || ''),

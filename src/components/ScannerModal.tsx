@@ -157,6 +157,8 @@ export function ScannerModal({
   const [variant, setVariant] = useState<CardVariant>('holo');
   const [condition, setCondition] = useState<CardCondition>('NM');
   const [grade, setGrade] = useState('');
+  const [customPriceInput, setCustomPriceInput] = useState('');
+  const [showCustomPriceField, setShowCustomPriceField] = useState(false);
   const [showGradingPicker, setShowGradingPicker] = useState(false);
   const [variantAutoReason, setVariantAutoReason] = useState('');
   const [showVariantTip, setShowVariantTip] = useState(true);
@@ -190,6 +192,8 @@ export function ScannerModal({
     let cancelled = false;
     setLoadingPrice(true);
     setVariantAutoReason('');
+    setCustomPriceInput('');
+    setShowCustomPriceField(false);
 
     api
       .getTcgCard(selectedCard.tcgdexId, language)
@@ -811,6 +815,10 @@ export function ScannerModal({
       fd.append('variant', variant);
       fd.append('condition', condition);
       if (grade) fd.append('grade', grade);
+      const cleanCustom = customPriceInput.trim().replace(',', '.');
+      if (cleanCustom !== '' && !Number.isNaN(Number(cleanCustom)) && Number(cleanCustom) >= 0) {
+        fd.append('customPrice', cleanCustom);
+      }
       fd.append('quantity', '1');
 
       const created = await api.addCard(fd);
@@ -825,6 +833,8 @@ export function ScannerModal({
         setSheetMode('none');
         setShowGradingPicker(false);
         setGrade('');
+        setCustomPriceInput('');
+        setShowCustomPriceField(false);
         setSelectedCard(null);
         setLiveDetail(null);
         setCapturedFile(null);
@@ -861,8 +871,16 @@ export function ScannerModal({
     : null;
   const priceAdj = getPriceMultiplier(condition, grade);
   const langAdj = getLanguageMultiplier(language);
-  const activePrice =
+  const autoPrice =
     basePrice !== null ? Number((basePrice * priceAdj.factor * langAdj.factor).toFixed(2)) : null;
+  const cleanCustomStr = customPriceInput.trim().replace(',', '.');
+  const parsedCustomInput =
+    cleanCustomStr !== '' && !Number.isNaN(Number(cleanCustomStr)) && Number(cleanCustomStr) >= 0
+      ? Number(Number(cleanCustomStr).toFixed(2))
+      : null;
+  const activePrice = parsedCustomInput !== null ? parsedCustomInput : autoPrice;
+  const needsManualHint =
+    !loadingPrice && Boolean(liveDetail) && (autoPrice === null || !liveDetail?.pricing?.cardmarket);
   const variantTipText = getContextualVariantTip(
     liveDetail?.setId,
     liveDetail?.setName || selectedCard?.setName,
@@ -1419,7 +1437,9 @@ export function ScannerModal({
                 </p>
                 <div className="pt-1.5 inline-flex flex-wrap items-center justify-center gap-2 px-4 py-1.5 rounded-full pocket-recess">
                   <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                    {priceAdj.label} · {langAdj.label}:
+                    {parsedCustomInput !== null
+                      ? 'Valore manuale:'
+                      : `${priceAdj.label} · ${langAdj.label}:`}
                   </span>
                   {loadingPrice ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--accent-blue-from)' }} />
@@ -1440,7 +1460,11 @@ export function ScannerModal({
                   <div>
                     {loadingPrice ? (
                       <span>Caricamento quotazione...</span>
-                    ) : activePrice === null ? (
+                    ) : parsedCustomInput !== null ? (
+                      <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                        Valore inserito manualmente da te
+                      </span>
+                    ) : autoPrice === null ? (
                       <span className="font-bold text-amber-600 dark:text-amber-400">
                         ⚠️ Valore automatico non disponibile su TCGdex
                       </span>
@@ -1465,18 +1489,54 @@ export function ScannerModal({
                     >
                       Verifica su Cardmarket ↗
                     </a>
+                    {!needsManualHint && !showCustomPriceField && (
+                      <>
+                        {' '}·{' '}
+                        <button
+                          type="button"
+                          onClick={() => setShowCustomPriceField(true)}
+                          className="underline font-semibold"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          Inserisci a mano
+                        </button>
+                      </>
+                    )}
                   </div>
-                  {!loadingPrice && liveDetail && activePrice === null && (
-                    <div className="text-[10px] leading-snug text-amber-600/90 dark:text-amber-300/85">
-                      Carte ultra-rare come le Gold Star (☆) o alcune Promo vintage hanno pochissimi scambi automatici: puoi verificare il valore reale su Cardmarket e inserire una tua stima nella scheda carta.
-                    </div>
-                  )}
-                  {!loadingPrice && liveDetail && activePrice !== null && !liveDetail.pricing?.cardmarket && (
-                    <div className="text-[10px] leading-snug text-amber-600/90 dark:text-amber-300/85">
-                      Le Promo vintage o Gold Star su TCGplayer US possono avere prezzi molto più alti rispetto al mercato europeo.
-                    </div>
-                  )}
                 </div>
+
+                {/* Inline Manual Price Entry — automatically visible when automatic pricing is missing or US-only! */}
+                {(needsManualHint || showCustomPriceField || customPriceInput !== '') && (
+                  <div className="w-full max-w-xs mx-auto pt-1.5">
+                    <div className="rounded-2xl px-3 py-2 bg-amber-500/10 border border-amber-500/25 space-y-1.5 text-left">
+                      <label className="block text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                        {autoPrice === null
+                          ? `Inserisci il valore a mano (${currency}):`
+                          : `Vuoi correggere il valore a mano? (${currency})`}
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={customPriceInput}
+                          onChange={(e) => setCustomPriceInput(e.target.value)}
+                          placeholder={autoPrice !== null ? `Auto: ${autoPrice.toFixed(2)}` : 'Es. 450,00'}
+                          className="soft-input flex-1 min-w-0 px-3 py-1.5 rounded-xl text-sm font-mono font-bold"
+                        />
+                        {customPriceInput && (
+                          <button
+                            type="button"
+                            onClick={() => setCustomPriceInput('')}
+                            className="soft-pill px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            Auto
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
