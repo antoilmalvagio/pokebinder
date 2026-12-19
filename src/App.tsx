@@ -25,6 +25,25 @@ import { ScannerModal } from './components/ScannerModal';
 import { CardInspectModal } from './components/CardInspectModal';
 import { SettingsModal } from './components/SettingsModal';
 
+const AUTO_PRICE_REFRESH_KEY = 'pokebinder-last-auto-price-refresh';
+const AUTO_PRICE_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 ore
+
+function getSavedPriceRefreshTime(): string {
+  try {
+    return localStorage.getItem(AUTO_PRICE_REFRESH_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function savePriceRefreshTime(iso: string): void {
+  try {
+    localStorage.setItem(AUTO_PRICE_REFRESH_KEY, iso);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function getInitialDarkMode(): boolean {
   try {
     const saved = localStorage.getItem('pokebinder-theme');
@@ -64,6 +83,9 @@ export default function App() {
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>(getLastSyncTime);
   const [cloudError, setCloudError] = useState('');
+  const [autoRefreshingPrices, setAutoRefreshingPrices] = useState(false);
+  const [lastPriceRefreshAt, setLastPriceRefreshAt] = useState<string>(getSavedPriceRefreshTime);
+  const autoRefreshBusyRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
   const stateRef = useRef({ albums, cards, settings });
   stateRef.current = { albums, cards, settings };
@@ -231,6 +253,90 @@ export default function App() {
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     };
   }, [loadCollection]);
+
+  // Silent automatic 24-hour background price refresh (on app open & when returning after 24h)
+  const maybeRunAutoPriceRefresh = useCallback(async () => {
+    if (autoRefreshBusyRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const currentCards = stateRef.current.cards;
+    if (currentCards.length === 0) return;
+
+    const lastIso = getSavedPriceRefreshTime();
+    const lastMs = lastIso ? Date.parse(lastIso) : 0;
+    const now = Date.now();
+    if (Number.isFinite(lastMs) && lastMs > 0 && now - lastMs < AUTO_PRICE_REFRESH_INTERVAL_MS) {
+      return;
+    }
+
+    const hasStaleCard = currentCards.some((c) => {
+      if (!c.tcgdexId) return false;
+      if (c.customPrice !== null && c.customPrice !== undefined) return false;
+      const ts = c.priceUpdatedAt ? Date.parse(c.priceUpdatedAt) : 0;
+      return !Number.isFinite(ts) || now - ts >= AUTO_PRICE_REFRESH_INTERVAL_MS;
+    });
+
+    const nowIso = new Date().toISOString();
+    if (!hasStaleCard) {
+      savePriceRefreshTime(nowIso);
+      setLastPriceRefreshAt(nowIso);
+      return;
+    }
+
+    autoRefreshBusyRef.current = true;
+    setAutoRefreshingPrices(true);
+    try {
+      const res = await api.refreshStalePrices(AUTO_PRICE_REFRESH_INTERVAL_MS);
+      const doneIso = new Date().toISOString();
+      savePriceRefreshTime(doneIso);
+      setLastPriceRefreshAt(doneIso);
+
+      if (res.updated > 0) {
+        let nextCardsSnapshot: CardEntry[] | null = null;
+        setCards((prev) => {
+          const next = prev.map((c) => {
+            const upd = res.updates[c.id];
+            if (!upd || (c.customPrice !== null && c.customPrice !== undefined)) return c;
+            return {
+              ...c,
+              pricing: upd.pricing,
+              priceUpdatedAt: upd.priceUpdatedAt,
+              officialImage: c.officialImage || upd.officialImage || '',
+            };
+          });
+          nextCardsSnapshot = next;
+          return next;
+        });
+        if (nextCardsSnapshot) {
+          scheduleCloudPush({ cards: nextCardsSnapshot });
+        }
+      }
+    } catch {
+      // Silent background refresh: never disturb the user on transient network failure
+    } finally {
+      autoRefreshBusyRef.current = false;
+      setAutoRefreshingPrices(false);
+    }
+  }, [scheduleCloudPush]);
+
+  useEffect(() => {
+    if (loading || cards.length === 0) return;
+    const timer = window.setTimeout(() => {
+      void maybeRunAutoPriceRefresh();
+    }, 1200);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void maybeRunAutoPriceRefresh();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [loading, cards.length, maybeRunAutoPriceRefresh]);
 
   const handleEnableNewCloudSync = async (): Promise<string> => {
     const code = generateSyncCode();
@@ -406,6 +512,9 @@ export default function App() {
   const handleRefreshAll = async () => {
     const res = await api.refreshAllPrices();
     setCards(res.cards);
+    const nowIso = new Date().toISOString();
+    savePriceRefreshTime(nowIso);
+    setLastPriceRefreshAt(nowIso);
     scheduleCloudPush({ cards: res.cards });
     return res.updated;
   };
@@ -503,6 +612,8 @@ export default function App() {
                 albums={albums}
                 cards={cards}
                 currency={currency}
+                autoRefreshingPrices={autoRefreshingPrices}
+                lastPriceRefreshAt={lastPriceRefreshAt}
                 onInspectCard={(c) => setInspectedCardId(c.id)}
                 onRefreshAll={handleRefreshAll}
               />

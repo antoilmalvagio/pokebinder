@@ -381,23 +381,127 @@ export const api = {
         handleJson<{ updated: number; cards: CardEntry[] }>(r)
       );
     }
-    const state = await loadBrowserState();
-    let updated = 0;
-    const linked = state.cards.filter((c) => Boolean(c.tcgdexId));
+    const initial = await loadBrowserState();
+    const linked = initial.cards.filter((c) => Boolean(c.tcgdexId));
+    const updates = new Map<string, { pricing: CardEntry['pricing']; priceUpdatedAt: string; officialImage?: string }>();
+
     for (let i = 0; i < linked.length; i += 5) {
       await Promise.all(
         linked.slice(i, i + 5).map(async (card) => {
           const fresh = await getClientCardDetail(card.tcgdexId, card.language || 'it');
           if (fresh) {
-            card.pricing = computeClientPrices(fresh.pricing, card.variant || 'normal');
-            card.priceUpdatedAt = new Date().toISOString();
-            updated += 1;
+            updates.set(card.id, {
+              pricing: computeClientPrices(fresh.pricing, card.variant || 'normal'),
+              priceUpdatedAt: new Date().toISOString(),
+              officialImage: fresh.officialImage,
+            });
           }
         })
       );
     }
-    await saveBrowserState(state);
-    return { updated, cards: state.cards };
+
+    // Re-read latest state right before saving so concurrent edits/new cards are never overwritten
+    const latest = await loadBrowserState();
+    let updated = 0;
+    for (const card of latest.cards) {
+      const upd = updates.get(card.id);
+      if (upd) {
+        card.pricing = computeClientPrices(upd.pricing, card.variant || 'normal');
+        if (!card.officialImage && upd.officialImage) card.officialImage = upd.officialImage;
+        card.priceUpdatedAt = upd.priceUpdatedAt;
+        updated += 1;
+      }
+    }
+    if (updated > 0) {
+      await saveBrowserState(latest);
+    }
+    return { updated, cards: latest.cards };
+  },
+
+  /**
+   * Silently refreshes ONLY linked cards without a manual customPrice whose `priceUpdatedAt`
+   * is older than `maxAgeMs` (default 24h), merging safely without clobbering concurrent edits.
+   */
+  refreshStalePrices: async (
+    maxAgeMs = 24 * 60 * 60 * 1000
+  ): Promise<{ updated: number; updates: Record<string, { pricing: CardEntry['pricing']; priceUpdatedAt: string; officialImage?: string }> }> => {
+    const mode = await detectMode();
+    const now = Date.now();
+
+    if (mode === 'server') {
+      const col = await fetch('/api/collection').then((r) =>
+        handleJson<{ cards: CardEntry[] }>(r)
+      );
+      const stale = col.cards.filter((c) => {
+        if (!c.tcgdexId) return false;
+        if (c.customPrice !== null && c.customPrice !== undefined) return false;
+        const ts = c.priceUpdatedAt ? Date.parse(c.priceUpdatedAt) : 0;
+        return !Number.isFinite(ts) || now - ts >= maxAgeMs;
+      });
+      if (stale.length === 0) return { updated: 0, updates: {} };
+      const res = await fetch('/api/prices/refresh-all', { method: 'POST' }).then((r) =>
+        handleJson<{ updated: number; cards: CardEntry[] }>(r)
+      );
+      const updates: Record<string, { pricing: CardEntry['pricing']; priceUpdatedAt: string; officialImage?: string }> = {};
+      for (const c of res.cards) {
+        updates[c.id] = { pricing: c.pricing, priceUpdatedAt: c.priceUpdatedAt, officialImage: c.officialImage };
+      }
+      return { updated: res.updated, updates };
+    }
+
+    const initial = await loadBrowserState();
+    const stale = initial.cards.filter((c) => {
+      if (!c.tcgdexId) return false;
+      if (c.customPrice !== null && c.customPrice !== undefined) return false;
+      const ts = c.priceUpdatedAt ? Date.parse(c.priceUpdatedAt) : 0;
+      return !Number.isFinite(ts) || now - ts >= maxAgeMs;
+    });
+
+    if (stale.length === 0) {
+      return { updated: 0, updates: {} };
+    }
+
+    const updates: Record<string, { pricing: CardEntry['pricing']; priceUpdatedAt: string; officialImage?: string }> = {};
+    for (let i = 0; i < stale.length; i += 4) {
+      await Promise.all(
+        stale.slice(i, i + 4).map(async (card) => {
+          try {
+            const fresh = await getClientCardDetail(card.tcgdexId, card.language || 'it');
+            if (fresh) {
+              updates[card.id] = {
+                pricing: computeClientPrices(fresh.pricing, card.variant || 'normal'),
+                priceUpdatedAt: new Date().toISOString(),
+                officialImage: fresh.officialImage,
+              };
+            }
+          } catch {
+            // Skip transient per-card network errors silently
+          }
+        })
+      );
+    }
+
+    const updatedIds = Object.keys(updates);
+    if (updatedIds.length === 0) {
+      return { updated: 0, updates: {} };
+    }
+
+    const latest = await loadBrowserState();
+    let applied = 0;
+    for (const card of latest.cards) {
+      const upd = updates[card.id];
+      if (upd && (card.customPrice === null || card.customPrice === undefined)) {
+        card.pricing = computeClientPrices(upd.pricing, card.variant || 'normal');
+        if (!card.officialImage && upd.officialImage) card.officialImage = upd.officialImage;
+        card.priceUpdatedAt = upd.priceUpdatedAt;
+        applied += 1;
+      }
+    }
+
+    if (applied > 0) {
+      await saveBrowserState(latest);
+    }
+    return { updated: applied, updates };
   },
 
   seedDemoCards: async (albumId: string): Promise<{ added: CardEntry[]; cards: CardEntry[] }> => {

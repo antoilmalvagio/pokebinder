@@ -3,6 +3,7 @@ import { Camera, RefreshCw } from 'lucide-react';
 import type { Album, CardEntry, Currency } from '../types';
 import {
   formatMoney,
+  formatRelativeDate,
   getCardTotalValue,
   getCardUnitPrice,
   getPrimaryCardImage,
@@ -12,6 +13,8 @@ interface MarketViewProps {
   albums: Album[];
   cards: CardEntry[];
   currency: Currency;
+  autoRefreshingPrices?: boolean;
+  lastPriceRefreshAt?: string;
   onInspectCard: (card: CardEntry) => void;
   onRefreshAll: () => Promise<number>;
 }
@@ -20,6 +23,8 @@ export function MarketView({
   albums,
   cards,
   currency,
+  autoRefreshingPrices = false,
+  lastPriceRefreshAt = '',
   onInspectCard,
   onRefreshAll,
 }: MarketViewProps) {
@@ -97,16 +102,23 @@ export function MarketView({
           <p className="text-xs sm:text-sm mt-0.5" style={{ color: 'var(--text-muted)' }}>
             Quotazioni live Cardmarket (EUR) e TCGplayer (USD) della tua collezione
           </p>
+          <p className="text-[11px] mt-1 font-medium" style={{ color: 'var(--text-subtle)' }}>
+            {autoRefreshingPrices
+              ? 'Aggiornamento automatico 24h in corso...'
+              : lastPriceRefreshAt
+                ? `Aggiornamento automatico attivo (ogni 24h) · Ultimo controllo: ${formatRelativeDate(lastPriceRefreshAt)}`
+                : 'Aggiornamento automatico attivo all’apertura (ogni 24h)'}
+          </p>
         </div>
 
         <button
           type="button"
           onClick={handleRefreshAll}
-          disabled={refreshing || cards.length === 0}
+          disabled={refreshing || autoRefreshingPrices || cards.length === 0}
           className="soft-btn-primary px-4 py-2 rounded-full text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
         >
-          <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-          <span>{refreshing ? 'Aggiornamento...' : 'Aggiorna Tutti i Prezzi'}</span>
+          <RefreshCw className={`w-4 h-4 ${refreshing || autoRefreshingPrices ? 'animate-spin' : ''}`} />
+          <span>{refreshing || autoRefreshingPrices ? 'Aggiornamento...' : 'Aggiorna Tutti i Prezzi'}</span>
         </button>
       </div>
 
